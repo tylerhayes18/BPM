@@ -1,0 +1,144 @@
+# SpotiSnatch
+
+A personal Spotify downloader for macOS. It saves **Spotify's own audio
+streams** — the best quality your account gets (FLAC lossless when licensed,
+otherwise Vorbis 320k) — decrypted, tagged with cover art, into
+`~/Music/SpotiSnatch`.
+
+Uses your own Spotify Premium account. Not for redistribution.
+
+---
+
+## Install (for a friend, or your agent)
+
+**Mac, one line, nothing else to install.** Paste this in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tylerhayes18/SpotiSnatch/main/scripts/install-mac.sh | zsh
+```
+
+Or hand your agent this prompt:
+
+> Install SpotiSnatch by running: `curl -fsSL https://raw.githubusercontent.com/tylerhayes18/SpotiSnatch/main/scripts/install-mac.sh | zsh`
+> Then open the SpotiSnatch app on my Desktop and sign me in with my Spotify account.
+
+The script downloads the prebuilt app, puts **SpotiSnatch.app** on your Desktop,
+and clears Gatekeeper's "downloaded from the internet" block. Then it opens the
+app. Sign in with your own Spotify Premium account when the browser asks — this
+one-time step is required and creates your own private login on your Mac.
+
+Prefer to do it by hand? Grab the latest release from
+[github.com/tylerhayes18/SpotiSnatch/releases](https://github.com/tylerhayes18/SpotiSnatch/releases/latest),
+drop `spotisnatch` into `~/.local/bin`, and run it.
+
+No Spotify credentials are shipped with the app. Your sign-in lives only in
+`~/.config/spotisnatch/credentials.json` on your own Mac.
+
+---
+
+## Using it
+
+Double-click **SpotiSnatch.app** on the Desktop. It starts a small local server
+and opens the UI at `http://127.0.0.1:7891` in your browser.
+
+- **Download** — paste a Spotify link (track, album, playlist, artist, show,
+  episode) and hit Download. One link shows a preview with cover art and the
+  track list first. **Now playing** grabs the track currently playing in the
+  Spotify desktop app. Output format: **Original** (Spotify's own `.ogg`/`.flac`),
+  **WAV**, or **AIFF**.
+- **Library** — everything you've downloaded, read from disk: album art, format
+  badges (FLAC 16-bit, Vorbis), duration, filter by All / Lossless / 320k. Click
+  a card to play it in the built-in player; right-click to reveal it in Finder.
+- **Your Spotify** — your playlists and Liked Songs with covers. Click one to
+  see it: tracks already in your library are marked **HAVE IT**, and every row
+  has its own download button. With one click you can download only the tracks
+  you don't have yet.
+- **Queue** — live jobs, what each is doing, cancel or resume.
+- Search the library instantly, and search Spotify at the same time.
+- Light / dark theme; works on a phone-width window.
+
+If Spotify rate-limits the audio license, a banner shows a live countdown and
+downloads resume by themselves.
+
+### Terminal
+
+```sh
+spotisnatch get 'https://open.spotify.com/track/...'   # one link; album/playlist/etc
+spotisnatch login        # sign in only
+spotisnatch status       # sign-in state, output folder, cooldown
+spotisnatch --format wav get <link>
+```
+
+`spotisnatch://track/ID` links handed to the app queue straight into it.
+
+---
+
+## Quality
+
+The downloader asks Spotify's extended-metadata for the track's audio files,
+which includes **FLAC lossless** entries that plain track metadata doesn't
+list. Formats are tried best-first:
+
+`FLAC 24-bit → FLAC → AAC 320 → MP3 320 → OGG 320 → …`
+
+If Spotify refuses a format's license, the next one is tried. Lossless FLAC
+needs Spotify's lossless entitlement on your account; without it tracks still
+come down at Vorbis 320k.
+
+WAV / AIFF are uncompressed PCM containers written by `ffmpeg` from the
+finished stream — lossless when the source was FLAC.
+
+---
+
+## How the crypto works
+
+Spotify refuses the legacy audio-key API (`error audio key 0 1`, see
+librespot#1649) for newer accounts. SpotiSnatch handles that:
+
+1. Tries the legacy audio key + `AudioFile` path (librespot 0.8).
+2. On refusal, uses the modern **PlayPlay v5** flow: `POST /playplay/v1/key/{file_id}`
+   → 24-byte license → the PlayPlay engine derives the cipher → the encrypted
+   object comes from Spotify's `storage-resolve` CDN → decrypted locally.
+3. Strips Spotify's 0xa7-byte proprietary Ogg header, verifies the container
+   (`OggS`/`fLaC`), writes tags and cover art (Vorbis comments / ID3).
+
+**License quota.** The PlayPlay license endpoint is rate-limited per account:
+a burst goes through, then 403/429 for a while. A shared gate serializes
+requests, caches granted licenses, pauses on 429 (60s, doubling to 15 min) and
+on 403 (15s, doubling to 2 min), persists the cooldown to
+`~/.config/spotisnatch/rate.json`, and resumes waiting jobs automatically.
+Jobs persist to `~/.config/spotisnatch/jobs.json` too.
+
+The PlayPlay engine (`src/playplay5/`, `data/*.bin.gz`) is a clean-room P-code
+runtime derived from SpotiRip-Lossless (CC BY-NC-SA 4.0), ported to Rust in
+[Davidonchik/rustify](https://github.com/Davidonchik/rustify) (MIT); the v2
+deobfuscator came from a GitHub issue attachment on librespot#1649. Used only
+for interoperability with your own Spotify account.
+
+---
+
+## Building from source
+
+Needs Rust (`rustup`) and, for the desktop launcher, Xcode's `swiftc`.
+
+```sh
+git clone https://github.com/tylerhayes18/SpotiSnatch.git
+cd SpotiSnatch
+./install.sh          # builds, installs the binary + SpotiSnatch.app on your Desktop
+```
+
+`./install.sh --agent` also installs an optional LaunchAgent that keeps the
+local server running in the background. It is not enabled by default.
+
+## Files
+
+- `src/main.rs` — CLI, localhost web server, job queue, OAuth, now-playing
+- `src/engine.rs` — link parsing, metadata, format choice, download/decrypt/tag/convert,
+  license gate, local library scan, search
+- `src/playplay5/` — PlayPlay v5 key derivation + cipher (vendored)
+- `src/ui.html` — the web UI
+- `app/SpotiSnatchApp.swift` — the native desktop launcher / URL handler
+- `icon/` — the app icon source and `.icns`
+- `scripts/install-mac.sh` — the no-Rust installer used by the one-liner above
+- `install.sh` — build + install from source (`--agent` adds the LaunchAgent)
+- `~/Music/SpotiSnatch` — downloads

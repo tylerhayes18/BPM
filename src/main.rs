@@ -1,0 +1,1023 @@
+//! spotisnatch — personal Spotify downloader.
+//!
+//! `spotisnatch` starts a small localhost web app: paste (or click) a Spotify
+//! link, sign in once with Spotify, and download tracks / albums / playlists /
+//! artist top tracks at the best quality Spotify itself streams.
+
+mod engine;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clap::{Parser, Subcommand};
+use librespot::core::authentication::Credentials;
+use librespot::core::cache::Cache;
+use librespot::core::config::SessionConfig;
+use librespot::core::{Session, SpotifyUri};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+const DEFAULT_OUT: &str = "~/Music/SpotiSnatch";
+
+#[derive(Parser)]
+#[command(name = "spotisnatch", about = "Personal Spotify downloader", version)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+    /// Output folder (default ~/Music/SpotiSnatch)
+    #[arg(long, global = true)]
+    out: Option<String>,
+    /// File format: original (Spotify .ogg/.flac), wav, or aiff
+    #[arg(long, global = true, default_value = "original")]
+    format: String,
+    /// Port for the local web app
+    #[arg(long, global = true, default_value_t = 7891)]
+    port: u16,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Start the local web app (default)
+    Serve {
+        /// Don't open the browser automatically
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Sign in with Spotify and cache the credentials
+    Login,
+    /// Download a Spotify link (track, album, playlist, artist, show, episode)
+    Get { url: String },
+    /// List what's in the local download queue / history (for scripting)
+    Status,
+    /// Print the folder downloads go to
+    Outdir,
+    /// Handle a spotisnatch:// URL (used as macOS URL handler)
+    Url { url: String },
+}
+
+fn config_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs_home().join(".config"));
+    base.join("spotisnatch")
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+fn out_dir(cli_out: &Option<String>) -> PathBuf {
+    match cli_out {
+        Some(p) => expand_tilde(p),
+        None => match std::env::var("SPOTISNATCH_OUT") {
+            Ok(p) if !p.is_empty() => expand_tilde(&p),
+            _ => expand_tilde(DEFAULT_OUT),
+        },
+    }
+}
+
+fn expand_tilde(p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix("~/") {
+        dirs_home().join(rest)
+    } else {
+        PathBuf::from(p)
+    }
+}
+
+fn cache() -> Cache {
+    Cache::new(Some(config_dir()), None::<PathBuf>, None::<PathBuf>, None::<u64>)
+        .expect("create credential cache dir")
+}
+
+fn make_session() -> Session {
+    let cfg = SessionConfig::default();
+    Session::new(cfg, Some(cache()))
+}
+
+fn cached_credentials() -> Option<Credentials> {
+    cache().credentials()
+}
+
+/// Run the interactive OAuth login (opens browser, waits on 127.0.0.1:8898).
+/// Blocking — call from a blocking thread.
+fn oauth_login_blocking() -> Result<Credentials, String> {
+    let cfg = SessionConfig::default();
+    let client = librespot::oauth::OAuthClientBuilder::new(
+        &cfg.client_id,
+        "http://127.0.0.1:8898/login",
+        vec!["streaming"],
+    )
+    .open_in_browser()
+    .build()
+    .map_err(|e| format!("OAuth init failed: {e}"))?;
+    let token = client
+        .get_access_token()
+        .map_err(|e| format!("Spotify sign-in failed: {e}"))?;
+    Ok(Credentials::with_access_token(token.access_token))
+}
+
+/// Connect a session, logging into Spotify first if there are no credentials.
+async fn connect_session() -> Result<Session, String> {
+    let session = make_session();
+    let creds = match cached_credentials() {
+        Some(c) => c,
+        None => {
+            let c = tokio::task::spawn_blocking(oauth_login_blocking)
+                .await
+                .map_err(|e| format!("login task: {e}"))??;
+            c
+        }
+    };
+    session
+        .connect(creds, true)
+        .await
+        .map_err(|e| format!("Connect to Spotify failed: {e}"))?;
+    Ok(session)
+}
+
+// ------------------------------------------------------------------ app state
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Job {
+    id: u64,
+    url: String,
+    title: String,
+    /// queued | running | waiting | done | failed | partial | cancelled
+    status: String,
+    lines: Vec<String>,
+    /// current per-item note ("134s", "320k", "FLAC") while running
+    note: String,
+    done: usize,
+    total: usize,
+    started: u64,
+    finished: u64,
+}
+
+#[derive(Clone)]
+struct AppState {
+    session: Arc<tokio::sync::OnceCell<Session>>,
+    jobs: Arc<Mutex<Vec<Job>>>,
+    out: PathBuf,
+    tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
+    login_state: Arc<Mutex<Option<String>>>,
+}
+
+fn now_ts() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn new_job(state: &AppState, url: &str, title: &str) -> u64 {
+    let mut jobs = state.jobs.lock().unwrap();
+    let id = jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
+    jobs.push(Job {
+        id,
+        url: url.to_string(),
+        title: title.to_string(),
+        status: "queued".into(),
+        lines: Vec::new(),
+        note: String::new(),
+        done: 0,
+        total: 0,
+        started: 0,
+        finished: 0,
+    });
+    drop(jobs);
+    save_jobs(state);
+    id
+}
+
+fn with_job(state: &AppState, id: u64, f: impl FnOnce(&mut Job)) {
+    if let Some(j) = state.jobs.lock().unwrap().iter_mut().find(|j| j.id == id) {
+        f(j);
+    }
+}
+
+fn push_line(state: &AppState, id: u64, line: String) {
+    with_job(state, id, |j| {
+        // Collapse repeated progress lines of the same kind so a long license
+        // wait does not spam the log.
+        if let Some(last) = j.lines.last() {
+            if last.starts_with("⏳") && line.starts_with("⏳") {
+                *j.lines.last_mut().unwrap() = line;
+                return;
+            }
+        }
+        j.lines.push(line);
+        if j.lines.len() > 300 {
+            j.lines.drain(0..j.lines.len() - 300);
+        }
+    });
+    save_jobs(state);
+}
+
+fn set_status(state: &AppState, id: u64, status: &str) {
+    with_job(state, id, |j| {
+        j.status = status.to_string();
+        if status == "running" && j.started == 0 {
+            j.started = now_ts();
+        }
+        if matches!(status, "done" | "failed" | "partial" | "cancelled") {
+            j.finished = now_ts();
+        }
+        if status != "waiting" && status != "running" {
+            j.note.clear();
+        }
+    });
+    save_jobs(state);
+}
+
+fn bump_progress(state: &AppState, id: u64, done: usize, total: usize) {
+    with_job(state, id, |j| {
+        j.done = done;
+        j.total = total;
+    });
+}
+
+fn jobs_state_path() -> PathBuf {
+    config_dir().join("jobs.json")
+}
+
+fn save_jobs(state: &AppState) {
+    let jobs = state.jobs.lock().unwrap().clone();
+    // Only keep recent jobs in the file.
+    let keep: Vec<&Job> = jobs.iter().rev().take(60).collect();
+    let data = serde_json::to_string(&keep).unwrap_or_else(|_| "[]".into());
+    let _ = std::fs::write(jobs_state_path(), data);
+}
+
+fn load_jobs(state: &AppState) {
+    let Ok(text) = std::fs::read_to_string(jobs_state_path()) else { return };
+    let Ok(mut jobs) = serde_json::from_str::<Vec<Job>>(&text) else { return };
+    // Jobs that were in flight when the app stopped are re-queued (the license
+    // cooldown is persisted separately, so they resume where they left off).
+    let mut retry: Vec<(u64, String)> = Vec::new();
+    for j in jobs.iter_mut() {
+        if matches!(j.status.as_str(), "queued" | "running" | "waiting") {
+            j.status = "queued".into();
+            j.note.clear();
+            retry.push((j.id, j.url.clone()));
+        }
+    }
+    *state.jobs.lock().unwrap() = jobs;
+    for (id, url) in retry {
+        let _ = state.tx.send((id, url, state_default_format()));
+    }
+}
+
+fn state_default_format() -> engine::OutFormat {
+    engine::OutFormat::Original
+}
+
+// ------------------------------------------------------------------ job runner
+
+async fn run_job(state: AppState, id: u64, url: String, want: engine::OutFormat) {
+    // The session connects in the background at startup. Give it a moment
+    // before declaring the job failed (a queued job right after launch, or a
+    // re-queued job restored from disk, can arrive before the connect ends).
+    let mut waited = 0u32;
+    let session = loop {
+        if let Some(s) = state.session.get() {
+            break s.clone();
+        }
+        if waited == 0 {
+            push_line(&state, id, "→ Connecting to Spotify…".into());
+        }
+        if waited >= 60 {
+            set_status(&state, id, "failed");
+            push_line(&state, id, "❌ Not signed in to Spotify. Click “Sign in with Spotify” at the top right, then retry the link.".into());
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        waited += 1;
+    };
+    let uri: SpotifyUri = match engine::parse_url(&url) {
+        Some(u) => u,
+        None => {
+            set_status(&state, id, "failed");
+            push_line(&state, id, format!("❌ Not a valid Spotify link: {url}"));
+            return;
+        }
+    };
+    if engine::is_cancelled() {
+        set_status(&state, id, "cancelled");
+        push_line(&state, id, "■ Cancelled.".into());
+        return;
+    }
+    set_status(&state, id, "running");
+    push_line(&state, id, "→ Resolving link…".into());
+    let (title, items) = match engine::resolve(&session, &uri).await {
+        Ok(x) => x,
+        Err(e) => {
+            set_status(&state, id, "failed");
+            push_line(&state, id, format!("❌ Could not resolve link: {e}"));
+            return;
+        }
+    };
+    with_job(&state, id, |j| {
+        j.title = title.clone();
+        j.total = items.len();
+    });
+    push_line(&state, id, format!("{title} — {} track(s)", items.len()));
+    if items.is_empty() {
+        set_status(&state, id, "failed");
+        push_line(&state, id, "❌ Nothing downloadable in that link.".into());
+        return;
+    }
+    let out = state.out.clone();
+    let mut ok = 0usize;
+    let mut fail = 0usize;
+    let mut cancelled = false;
+    for (i, it) in items.iter().enumerate() {
+        if engine::is_cancelled() {
+            cancelled = true;
+            break;
+        }
+        bump_progress(&state, id, i, items.len());
+        with_job(&state, id, |j| {
+            j.note = format!("{}/{}", i + 1, items.len());
+        });
+        let st = state.clone();
+        let jid = id;
+        let notify = move |m: &str| {
+            let granted = m.starts_with("license granted");
+            let line = if granted { format!("{m}") } else { format!("⏳ {m}") };
+            push_line(&st, jid, line);
+            with_job(&st, jid, |j| {
+                if granted {
+                    j.status = "running".into();
+                    j.note = "downloading".into();
+                } else {
+                    j.note = "waiting for Spotify".into();
+                    if j.status == "running" {
+                        j.status = "waiting".into();
+                    }
+                }
+            });
+        };
+        let result = engine::download_uri_str(&session, &it.uri, &out, want, &notify).await;
+        with_job(&state, id, |j| {
+            j.status = "running".into();
+        });
+        match result {
+            Ok(msg) => {
+                ok += 1;
+                push_line(&state, id, format!("[{}/{}] {msg}", i + 1, items.len()));
+            }
+            Err(e) if e == "CANCELLED" => {
+                cancelled = true;
+                break;
+            }
+            Err(e) => {
+                fail += 1;
+                push_line(
+                    &state,
+                    id,
+                    format!("[{}/{}] ❌ {} — {}: {}", i + 1, items.len(), it.artist, it.title, e),
+                );
+            }
+        }
+        bump_progress(&state, id, i + 1, items.len());
+    }
+    let status = if cancelled {
+        "cancelled"
+    } else if fail == 0 {
+        "done"
+    } else if ok > 0 {
+        "partial"
+    } else {
+        "failed"
+    };
+    set_status(&state, id, status);
+    push_line(
+        &state,
+        id,
+        format!("{ok} downloaded, {fail} failed{}", if cancelled { ", cancelled" } else { "" }),
+    );
+}
+
+async fn worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
+    while let Some((id, url, want)) = rx.recv().await {
+        engine::clear_cancel();
+        run_job(state.clone(), id, url, want).await;
+    }
+}
+
+// ------------------------------------------------------------------ web API
+
+async fn api_jobs(State(st): State<AppState>) -> Json<Value> {
+    let jobs = st.jobs.lock().unwrap().clone();
+    let (rem, streak, paused) = engine::rate_state();
+    Json(json!({
+        "jobs": jobs,
+        "rate_limit": { "waiting": paused, "seconds": rem, "streak": streak },
+    }))
+}
+
+#[derive(Deserialize)]
+struct DownloadReq {
+    url: String,
+    /// "original" (default: Spotify's own .ogg/.flac), "wav", or "aiff"
+    #[serde(default)]
+    format: Option<String>,
+}
+
+async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) -> Json<Value> {
+    let want = engine::OutFormat::from_str(req.format.as_deref().unwrap_or("original"));
+    // Accept several links separated by whitespace/newlines in one box,
+    // including spotify: URIs.
+    let mut ids = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
+    for raw in req.url.split_whitespace() {
+        let p = raw.trim().trim_matches(|c| c == '<' || c == '>');
+        if !p.is_empty() {
+            parts.push(p.to_string());
+        }
+    }
+    for part in parts {
+        if engine::parse_url(&part).is_none() {
+            let id = new_job(&st, &part, &part);
+            set_status(&st, id, "failed");
+            push_line(&st, id, format!("❌ Not a valid Spotify link: {part}"));
+            ids.push(id);
+            continue;
+        }
+        // Give the job a friendly title straight away when it's a simple track.
+        let id = new_job(&st, &part, &friendly_title(&part));
+        let _ = st.tx.send((id, part, want));
+        ids.push(id);
+    }
+    Json(json!({ "ids": ids }))
+}
+
+fn friendly_title(link: &str) -> String {
+    match engine::parse_url(link) {
+        Some(SpotifyUri::Track { id }) => format!("track {}", id.to_base62().unwrap_or_default()),
+        Some(SpotifyUri::Album { id }) => format!("album {}", id.to_base62().unwrap_or_default()),
+        Some(SpotifyUri::Playlist { id, .. }) => format!("playlist {}", id.to_base62().unwrap_or_default()),
+        Some(SpotifyUri::Artist { id }) => format!("artist {}", id.to_base62().unwrap_or_default()),
+        _ => link.to_string(),
+    }
+}
+
+async fn api_cancel(State(_st): State<AppState>) -> Json<Value> {
+    engine::request_cancel();
+    Json(json!({"ok": true}))
+}
+
+async fn api_resume(State(_st): State<AppState>) -> Json<Value> {
+    engine::resume_now();
+    Json(json!({"ok": true, "message": "Resumed"}))
+}
+
+async fn api_login(State(st): State<AppState>) -> Json<Value> {
+    if st.session.get().is_some() {
+        return Json(json!({"ok": true, "message": "Already signed in"}));
+    }
+    {
+        let mut l = st.login_state.lock().unwrap();
+        if l.as_deref() == Some("pending") {
+            return Json(json!({"ok": true, "message": "Sign-in already in progress — finish in your browser"}));
+        }
+        *l = Some("pending".into());
+    }
+    let session_cell = st.session.clone();
+    let login_state = st.login_state.clone();
+    tokio::spawn(async move {
+        let res = connect_session().await;
+        match res {
+            Ok(s) => {
+                let _ = session_cell.set(s);
+                *login_state.lock().unwrap() = Some("done".into());
+            }
+            Err(e) => {
+                *login_state.lock().unwrap() = Some(format!("error: {e}"));
+                log::error!("login: {e}");
+            }
+        }
+    });
+    Json(json!({"ok": true, "message": "Opened Spotify sign-in in your browser. Approve it, then come back."}))
+}
+
+async fn api_library(State(st): State<AppState>) -> Json<Value> {
+    let Some(session) = st.session.get() else {
+        return Json(json!({"ok": false, "error": "Not signed in yet", "items": []}));
+    };
+    match engine::library(session).await {
+        Ok(items) => Json(json!({"ok": true, "items": items})),
+        Err(e) => Json(json!({"ok": false, "error": e, "items": []})),
+    }
+}
+
+async fn api_status(State(st): State<AppState>) -> Json<Value> {
+    let authed = st.session.get().is_some();
+    let login = st.login_state.lock().unwrap().clone();
+    let (rem, streak, paused) = engine::rate_state();
+    Json(json!({
+        "authed": authed,
+        "login": login,
+        "out": st.out.display().to_string(),
+        "rate_limit": { "waiting": paused, "seconds": rem, "streak": streak },
+    }))
+}
+
+#[derive(Deserialize)]
+struct PreviewReq {
+    url: String,
+}
+
+/// Resolve a link into preview info (title, cover, track list) without downloading.
+async fn api_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) -> Json<Value> {
+    let Some(session) = st.session.get() else {
+        return Json(json!({"ok": false, "error": "Not signed in yet"}));
+    };
+    let Some(uri) = engine::parse_url(&q.url) else {
+        return Json(json!({"ok": false, "error": "Not a valid Spotify link"}));
+    };
+    match engine::resolve(session, &uri).await {
+        Ok((title, items)) => {
+            let kind = if uri.item_type() == "unknown" { "liked" } else { uri.item_type() };
+            let cover = items.iter().find_map(|i| i.cover.clone());
+            // Mark which tracks are already on disk (by Spotify id in the filename).
+            let out_dir = st.out.clone();
+            let have: std::collections::HashSet<String> =
+                tokio::task::spawn_blocking(move || engine::scan_files(&out_dir))
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| f.id)
+                    .filter(|id| !id.is_empty())
+                    .collect();
+            let items: Vec<Value> = items
+                .iter()
+                .map(|it| {
+                    let mut v = serde_json::to_value(it).unwrap_or_else(|_| json!({}));
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("downloaded".into(), json!(have.contains(&it.id)));
+                    }
+                    v
+                })
+                .collect();
+            let downloaded = items
+                .iter()
+                .filter(|v| v.get("downloaded").and_then(|x| x.as_bool()).unwrap_or(false))
+                .count();
+            let uri_out = match &uri {
+                SpotifyUri::Unknown { kind: k, id } if k == "collection" => {
+                    format!("spotify:user:{id}:collection")
+                }
+                u => u.to_uri().unwrap_or_default(),
+            };
+            Json(json!({
+                "ok": true,
+                "kind": kind,
+                "title": title,
+                "cover": cover,
+                "uri": uri_out,
+                "downloaded": downloaded,
+                "total": items.len(),
+                "items": items,
+            }))
+        }
+        Err(e) => Json(json!({"ok": false, "error": e})),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchReq {
+    q: String,
+}
+
+async fn api_search(State(st): State<AppState>, Query(req): Query<SearchReq>) -> Json<Value> {
+    let Some(session) = st.session.get() else {
+        return Json(json!({"ok": false, "error": "Not signed in yet", "items": []}));
+    };
+    match engine::search_tracks(session, &req.q, 12).await {
+        Ok(items) => Json(json!({"ok": true, "items": items})),
+        Err(e) => Json(json!({"ok": false, "error": e, "items": []})),
+    }
+}
+
+/// The downloaded library on disk.
+async fn api_files(State(st): State<AppState>) -> Json<Value> {
+    let out = st.out.clone();
+    let files = tokio::task::spawn_blocking(move || engine::scan_files(&out))
+        .await
+        .unwrap_or_default();
+    Json(json!({"files": files, "folder": st.out.display().to_string()}))
+}
+
+#[derive(Deserialize)]
+struct FileReq {
+    path: String,
+}
+
+fn safe_join(root: &std::path::Path, child: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(child);
+    let canonical = p.canonicalize().ok()?;
+    let rootc = root.canonicalize().ok()?;
+    if canonical.starts_with(&rootc) && canonical.is_file() {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+/// Serve a library file for in-app playback (with Range support).
+async fn api_audio(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<FileReq>) -> Response {
+    let Some(path) = safe_join(&st.out, &q.path) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return (StatusCode::NOT_FOUND, "unreadable").into_response();
+    };
+    let total = bytes.len() as u64;
+    let ctype = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "aiff" | "aif" => "audio/aiff",
+        "m4a" | "aac" => "audio/mp4",
+        _ => "application/octet-stream",
+    };
+    // Range support
+    if let Some(range) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        if let Some(spec) = range.strip_prefix("bytes=") {
+            let mut parts = spec.split('-');
+            let start: u64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let end: u64 = parts
+                .next()
+                .filter(|s| !s.is_empty())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(total.saturating_sub(1));
+            if start >= total || start > end {
+                return (StatusCode::RANGE_NOT_SATISFIABLE, "range").into_response();
+            }
+            let end = end.min(total - 1);
+            let slice = bytes[start as usize..=end as usize].to_vec();
+            return Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_TYPE, ctype)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+                .header(header::CONTENT_LENGTH, slice.len())
+                .body(Body::from(slice))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, ctype)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total)
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Embedded cover art of a library file (for the grid cards).
+async fn api_cover(State(st): State<AppState>, Query(q): Query<FileReq>) -> Response {
+    let Some(path) = safe_join(&st.out, &q.path) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let cover = tokio::task::spawn_blocking(move || engine::read_cover(&path))
+        .await
+        .ok()
+        .flatten();
+    match cover {
+        Some((data, mime)) => Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "max-age=86400")
+            .body(Body::from(data))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        None => (StatusCode::NO_CONTENT, "").into_response(),
+    }
+}
+
+/// Reveal a downloaded file in Finder.
+async fn api_reveal(State(st): State<AppState>, Json(req): Json<FileReq>) -> Json<Value> {
+    if let Some(path) = safe_join(&st.out, &req.path) {
+        engine::reveal_file(&path);
+        Json(json!({"ok": true}))
+    } else {
+        Json(json!({"ok": false, "error": "file not found"}))
+    }
+}
+
+/// What's playing in the Spotify desktop app right now (via AppleScript).
+async fn api_now_playing() -> Json<Value> {
+    let script = r#"tell application "System Events" to set sp to (name of processes) contains "Spotify"
+if sp then
+  tell application "Spotify"
+    if player state is stopped then return "STOPPED"
+    return (spotify url of current track) & "\t" & (artist of current track) & "\t" & (name of current track)
+  end tell
+else
+  return "NOT_RUNNING"
+end if"#;
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("osascript").arg("-e").arg(script).output()
+    })
+    .await;
+    match out {
+        Ok(Ok(o)) if o.status.success() => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s == "NOT_RUNNING" {
+                Json(json!({"ok": false, "error": "Spotify desktop app isn't open."}))
+            } else if s == "STOPPED" {
+                Json(json!({"ok": false, "error": "Nothing is playing in Spotify."}))
+            } else {
+                let mut parts = s.splitn(3, '\t');
+                let url = parts.next().unwrap_or("").trim().to_string();
+                let artist = parts.next().unwrap_or("").trim().to_string();
+                let title = parts.next().unwrap_or("").trim().to_string();
+                if url.is_empty() {
+                    Json(json!({"ok": false, "error": "Couldn't read the current track from Spotify."}))
+                } else {
+                    Json(json!({"ok": true, "url": url, "artist": artist, "title": title}))
+                }
+            }
+        }
+        _ => Json(json!({"ok": false, "error": "Could not talk to Spotify (allow Automation for spotisnatch if macOS asks)."})),
+    }
+}
+
+async fn api_quit(State(_st): State<AppState>) -> Json<Value> {
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        std::process::exit(0);
+    });
+    Json(json!({"ok": true}))
+}
+
+async fn index() -> Html<&'static str> {
+    Html(include_str!("ui.html"))
+}
+
+fn host_ok(headers: &axum::http::HeaderMap) -> bool {
+    // Localhost-only: refuse foreign Host headers (DNS rebinding guard).
+    let allowed = ["127.0.0.1", "localhost", "[::1]"];
+    match headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) {
+        Some(h) => {
+            let host_only = h.split(':').next().unwrap_or(h);
+            allowed.contains(&host_only)
+        }
+        None => true,
+    }
+}
+
+async fn guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if !host_ok(req.headers()) {
+        return (StatusCode::FORBIDDEN, "forbidden host").into_response();
+    }
+    next.run(req).await
+}
+
+fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/api/status", get(api_status))
+        .route("/api/jobs", get(api_jobs))
+        .route("/api/download", post(api_download))
+        .route("/api/cancel", post(api_cancel))
+        .route("/api/resume", post(api_resume))
+        .route("/api/login", post(api_login))
+        .route("/api/nowplaying", get(api_now_playing))
+        .route("/api/library", get(api_library))
+        .route("/api/preview", get(api_preview))
+        .route("/api/search", get(api_search))
+        .route("/api/files", get(api_files))
+        .route("/api/audio", get(api_audio))
+        .route("/api/cover", get(api_cover))
+        .route("/api/reveal", post(api_reveal))
+        .route("/api/quit", post(api_quit))
+        .layer(axum::middleware::from_fn(guard))
+        .with_state(state)
+}
+
+// ------------------------------------------------------------------ entry
+
+#[tokio::main]
+async fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,spotisnatch=info"))
+        .init();
+    let cli = Cli::parse();
+    let out = out_dir(&cli.out);
+    let cli_format = engine::OutFormat::from_str(&cli.format);
+    let cmd = cli.cmd.unwrap_or(Cmd::Serve { no_open: false });
+
+    match cmd {
+        Cmd::Outdir => {
+            println!("{}", out.display());
+            return;
+        }
+        Cmd::Login => {
+            match connect_session().await {
+                Ok(session) => {
+                    println!("✓ Signed in as {}", session.username());
+                    println!("Credentials cached in {}", config_dir().display());
+                }
+                Err(e) => {
+                    eprintln!("✗ {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Cmd::Get { url } => {
+            let session = match connect_session().await {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("✗ {e}");
+                    std::process::exit(1);
+                }
+            };
+            let uri = match engine::parse_url(&url) {
+                Some(u) => u,
+                None => {
+                    eprintln!("✗ Not a valid Spotify link: {url}");
+                    std::process::exit(1);
+                }
+            };
+            let (title, items) = match engine::resolve(&session, &uri).await {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("✗ Could not resolve link: {e}");
+                    std::process::exit(1);
+                }
+            };
+            println!("{title} — {} item(s)", items.len());
+            let mut fail = 0;
+            let notify = |m: &str| println!("   ⏳ {m}");
+            for (i, it) in items.iter().enumerate() {
+                match engine::download_uri_str(&session, &it.uri, &out, cli_format, &notify).await {
+                    Ok(msg) => println!("[{}/{}] {msg}", i + 1, items.len()),
+                    Err(e) => {
+                        fail += 1;
+                        eprintln!("[{}/{}] ✗ {} — {}: {}", i + 1, items.len(), it.artist, it.title, e);
+                    }
+                }
+            }
+            println!("Saved in {}", out.display());
+            if fail > 0 {
+                std::process::exit(2);
+            }
+            return;
+        }
+        Cmd::Status => {
+            println!("out: {}", out.display());
+            println!("config: {}", config_dir().display());
+            println!("signed in: {}", cached_credentials().is_some());
+            let (rem, _, paused) = engine::rate_state();
+            if paused {
+                println!("license quota cooldown: {rem}s left");
+            }
+            return;
+        }
+        Cmd::Url { url } => {
+            // A spotisnatch:// link was clicked: hand it to the running app, or
+            // start the app and queue it.
+            let port = cli.port;
+            let base = format!("http://127.0.0.1:{port}");
+            let link = url.strip_prefix("spotisnatch://").unwrap_or(&url).to_string();
+            let fmt = cli.format.clone();
+            let client = post_download(&base, &link, &fmt).await;
+            if client.is_err() {
+                let exe = std::env::current_exe().unwrap_or_default();
+                let _ = std::process::Command::new(exe)
+                    .arg("serve")
+                    .arg("--port")
+                    .arg(port.to_string())
+                    .arg("--out")
+                    .arg(out.display().to_string())
+                    .spawn();
+                for _ in 0..30 {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    if post_download(&base, &link, &fmt).await.is_ok() {
+                        return;
+                    }
+                }
+                eprintln!("Could not reach spotisnatch app on port {port}");
+            }
+            return;
+        }
+        Cmd::Serve { no_open } => {
+            run_server(cli.port, out, no_open).await;
+        }
+    }
+}
+
+/// Tiny POST /api/download using a raw TcpStream (avoids pulling reqwest).
+async fn post_download(base: &str, link: &str, format: &str) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let addr = base.strip_prefix("http://").unwrap_or(base).to_string();
+    let body = serde_json::json!({ "url": link, "format": format }).to_string();
+    let mut stream = tokio::net::TcpStream::connect(&addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    let req = format!(
+        "POST /api/download HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf).await;
+    if buf.starts_with(b"HTTP/1.1 200") || buf.starts_with(b"HTTP/1.0 200") {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&buf[..buf.len().min(80)]).to_string())
+    }
+}
+
+async fn run_server(port: u16, out: PathBuf, no_open: bool) {
+    std::fs::create_dir_all(&out).ok();
+    // Pick up a license cooldown persisted by an earlier run so a restart
+    // doesn't immediately hit Spotify's quota again.
+    engine::init_rate_state_from_disk();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let session = Arc::new(tokio::sync::OnceCell::new());
+
+    // Once the UI has had a moment to load, start the appropriate Spotify flow:
+    //   1) credentials cached, and they connect           -> signed in silently
+    //   2) credentials cached, but they fail (expired)    -> kick off a fresh sign-in
+    //   3) no credentials at all (first run, a friend)    -> kick off sign-in at once,
+    //      so the browser opens on Spotify's authorize page with no click needed
+    let login_state = Arc::new(Mutex::new(None));
+    {
+        let cell = session.clone();
+        let ls = login_state.clone();
+        let had_creds = cached_credentials().is_some();
+        tokio::spawn(async move {
+            if had_creds {
+                match connect_session().await {
+                    Ok(s) => {
+                        log::info!("connected as {}", s.username());
+                        let _ = cell.set(s);
+                        return;
+                    }
+                    Err(e) => log::warn!("cached sign-in failed: {e}; prompting for a fresh sign-in"),
+                }
+            }
+            // A short delay so the page can paint and show "finish signing in" when
+            // the browser opens. Sign-in is one click on Spotify's page.
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            if cell.get().is_some() { return; }
+            *ls.lock().unwrap() = Some("pending".into());
+            match connect_session().await {
+                Ok(s) => {
+                    log::info!("signed in as {}", s.username());
+                    let _ = cell.set(s);
+                    *ls.lock().unwrap() = Some("done".into());
+                }
+                Err(e) => {
+                    log::warn!("sign-in failed: {e}");
+                    *ls.lock().unwrap() = Some(format!("error: {e}"));
+                }
+            }
+        });
+    }
+
+    let state = AppState {
+        session,
+        jobs: Arc::new(Mutex::new(Vec::new())),
+        out: out.clone(),
+        tx,
+        login_state,
+    };
+    load_jobs(&state);
+    tokio::spawn(worker(state.clone(), rx));
+
+    let app = build_router(state);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("✗ Could not listen on 127.0.0.1:{port}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let url = format!("http://127.0.0.1:{port}/");
+    println!("spotisnatch — open {url}");
+    println!("saving to {}", out.display());
+    if !no_open {
+        let _ = std::process::Command::new("open").arg(&url).spawn();
+    }
+    if let Err(e) = axum::serve(listener, app).await {
+        eprintln!("server error: {e}");
+    }
+}

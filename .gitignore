@@ -1,0 +1,5 @@
+/target
+/app/SpotiSnatchApp
+/DerivedData
+.DS_Store
+*.log

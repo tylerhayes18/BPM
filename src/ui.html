@@ -1,0 +1,1045 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpotiSnatch</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310b981'/%3E%3Cpath d='M22 44V22l22-5v22' fill='none' stroke='%2306110c' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='18' cy='44' r='5.5' fill='%2306110c'/%3E%3Ccircle cx='40' cy='39' r='5.5' fill='%2306110c'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#0b0d0c; --bg2:#0f1211; --panel:#131817; --panel2:#19201e; --panel3:#1f2825;
+  --line:#243029; --line2:#2f3e37; --text:#e9efeb; --dim:#8fa39a; --dim2:#5f736b;
+  --accent:#1ed760; --accent2:#10b981; --accent-ink:#05130b; --warn:#e8b04b; --bad:#f0714f;
+  --r:16px; --r2:11px;
+  --shadow:0 18px 50px -18px rgba(0,0,0,.65), 0 2px 8px rgba(0,0,0,.35);
+  --ease:cubic-bezier(.22,.8,.24,1);
+}
+[data-theme="light"]{
+  --bg:#f4f2ed; --bg2:#efede7; --panel:#ffffff; --panel2:#f6f5f1; --panel3:#eeece5;
+  --line:#e2dfd6; --line2:#d3cfc3; --text:#141a17; --dim:#5e6e66; --dim2:#8a9992;
+  --accent:#0f9d58; --accent2:#0c8a4c; --accent-ink:#ffffff;
+  --shadow:0 14px 40px -16px rgba(30,25,15,.22), 0 2px 6px rgba(30,25,15,.08);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--bg); color:var(--text);
+  font:14.5px/1.45 ui-sans-serif,-apple-system,"SF Pro Text","Inter","Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  display:flex; flex-direction:column; min-height:100vh;
+  transition:background .3s var(--ease), color .3s var(--ease);
+}
+::selection{background:var(--accent); color:var(--accent-ink)}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+input,select{font:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--accent); outline-offset:2px; border-radius:8px;
+}
+:root{--scroll:color-mix(in srgb, var(--line2) 70%, transparent)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:99px;border:3px solid transparent;background-clip:content-box}
+
+/* ---------- top bar ---------- */
+.top{
+  position:sticky; top:0; z-index:40;
+  display:flex; align-items:center; gap:18px;
+  padding:12px 22px; border-bottom:1px solid var(--line);
+  background:color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter:blur(18px) saturate(1.3); -webkit-backdrop-filter:blur(18px) saturate(1.3);
+}
+.brand{display:flex;align-items:center;gap:10px;user-select:none;flex:none}
+.mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(145deg,var(--accent),var(--accent2)); color:var(--accent-ink);
+  box-shadow:0 4px 14px -4px color-mix(in srgb,var(--accent) 60%, transparent);}
+.mark svg{width:18px;height:18px}
+.brand b{font-size:16px;letter-spacing:-.2px;font-weight:750}
+.nav{display:flex;align-items:center;gap:4px;flex:none}
+.nav button{
+  padding:8px 13px;border-radius:10px;color:var(--dim);font-weight:600;font-size:13.5px;
+  position:relative; transition:color .15s, background .15s;
+}
+.nav button:hover{color:var(--text);background:var(--panel2)}
+.nav button.on{color:var(--text)}
+.nav button.on::after{content:"";position:absolute;left:13px;right:13px;bottom:2px;height:2px;border-radius:2px;background:var(--accent)}
+.searchwrap{flex:1;max-width:520px;position:relative;min-width:120px}
+.search{
+  width:100%;height:38px;border:1px solid var(--line);border-radius:11px;
+  background:var(--panel);color:var(--text);padding:0 12px 0 36px;
+  transition:border-color .15s, background .15s, box-shadow .15s;
+}
+.search::placeholder{color:var(--dim2)}
+.search:focus{border-color:var(--accent);background:var(--bg2);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%, transparent);outline:none}
+.searchwrap svg{position:absolute;left:11px;top:10px;width:17px;height:17px;color:var(--dim);pointer-events:none}
+.top-right{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
+.iconbtn{
+  width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--dim);
+  border:1px solid transparent; transition:.15s;
+}
+.iconbtn:hover{color:var(--text);background:var(--panel2);border-color:var(--line)}
+.iconbtn svg{width:17px;height:17px}
+.who{display:flex;align-items:center;gap:8px;padding:5px 10px 5px 6px;border-radius:99px;border:1px solid var(--line);background:var(--panel);font-size:12.5px;color:var(--dim);font-weight:600}
+.who .dot{width:8px;height:8px;border-radius:50%;background:var(--dim2);box-shadow:0 0 0 3px color-mix(in srgb,var(--dim2) 20%, transparent)}
+.who.on{color:var(--text)}
+.who.on .dot{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%, transparent)}
+.who.pending .dot{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 22%, transparent);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.45}}
+
+/* ---------- layout ---------- */
+main{flex:1;width:100%;max-width:1280px;margin:0 auto;padding:22px 22px 120px}
+.view{display:none;animation:viewin .28s var(--ease)}
+.view.on{display:block}
+@keyframes viewin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:4px 2px 16px;flex-wrap:wrap}
+.head h2{margin:0;font-size:22px;letter-spacing:-.4px;font-weight:750}
+.head p{margin:4px 0 0;color:var(--dim);font-size:13px}
+
+/* ---------- hero paste box ---------- */
+.hero{
+  position:relative; border-radius:20px; padding:22px 22px 18px;
+  background:
+    radial-gradient(900px 240px at 15% -30%, color-mix(in srgb,var(--accent) 14%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--panel), var(--bg2));
+  border:1px solid var(--line); box-shadow:var(--shadow);
+  margin-bottom:22px; overflow:hidden;
+}
+.hero::before{
+  content:""; position:absolute; inset:0; pointer-events:none; opacity:.5;
+  background-image:radial-gradient(color-mix(in srgb,var(--line2) 70%, transparent) 1px, transparent 1px);
+  background-size:22px 22px; mask-image:linear-gradient(180deg, rgba(0,0,0,.55), transparent 70%);
+}
+.hero > *{position:relative}
+.hero-top{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.hero-top .eyebrow{font-size:11.5px;font-weight:750;letter-spacing:.14em;text-transform:uppercase;color:var(--accent2)}
+.hero-top .sep{flex:1}
+.paste{
+  width:100%; min-height:74px; resize:vertical; border-radius:13px;
+  border:1px solid var(--line); background:var(--bg); color:var(--text);
+  padding:13px 14px; font:14.5px/1.5 ui-monospace,"SF Mono",Menlo,monospace;
+  transition:border-color .15s, box-shadow .15s, background .15s;
+}
+.paste::placeholder{color:var(--dim2);font-family:ui-sans-serif,-apple-system,sans-serif}
+.paste:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%, transparent)}
+.hero-actions{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:40px;padding:0 18px;border-radius:11px;font-weight:700;font-size:13.5px;
+  border:1px solid var(--line); background:var(--panel2); color:var(--text);
+  transition:transform .12s var(--ease), background .15s, border-color .15s, opacity .15s;
+  white-space:nowrap;
+}
+.btn:hover{background:var(--panel3);border-color:var(--line2)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:default;transform:none}
+.btn.primary:disabled{background:var(--panel3);color:var(--dim);box-shadow:none;opacity:1;border-color:var(--line)}
+.btn.primary:disabled svg{opacity:.6}
+.btn.primary{background:linear-gradient(180deg,var(--accent),var(--accent2));color:var(--accent-ink);border-color:transparent;
+  box-shadow:0 8px 22px -8px color-mix(in srgb,var(--accent) 70%, transparent)}
+.btn.primary:hover{filter:brightness(1.07);background:linear-gradient(180deg,var(--accent),var(--accent2))}
+.btn.ghost{background:transparent}
+.btn.small{height:32px;padding:0 12px;font-size:12.5px;border-radius:9px}
+.btn.danger{color:var(--bad)}
+.btn svg{width:15px;height:15px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent-ink) 35%, transparent);border-top-color:var(--accent-ink);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.seg{display:inline-flex;padding:3px;border-radius:11px;background:var(--bg);border:1px solid var(--line);gap:2px}
+.seg button{padding:6px 11px;border-radius:8px;font-size:12.5px;font-weight:650;color:var(--dim);transition:.15s}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--panel3);color:var(--text);box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
+.meta-line{display:flex;align-items:center;gap:8px;color:var(--dim2);font-size:12px;margin-left:auto}
+.meta-line kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--dim);background:var(--panel)}
+
+/* ---------- quota banner ---------- */
+.banner{
+  display:none; align-items:center; gap:12px; margin:0 0 18px; padding:12px 16px;
+  border-radius:14px; border:1px solid color-mix(in srgb,var(--warn) 42%, var(--line));
+  background:color-mix(in srgb,var(--warn) 9%, var(--panel));
+  animation:viewin .25s var(--ease);
+}
+.banner.on{display:flex}
+.banner .ic{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:color-mix(in srgb,var(--warn) 20%, transparent);color:var(--warn);flex:none}
+.banner b{font-weight:750;font-size:13.5px}
+.banner span{color:var(--dim);font-size:12.5px}
+.banner .big{font-variant-numeric:tabular-nums;font-weight:800;color:var(--warn);font-size:15px;margin-left:2px}
+.banner .grow{flex:1}
+
+/* ---------- preview modal ---------- */
+.modal-back{position:fixed;inset:0;z-index:70;background:color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:fadein .2s var(--ease)}
+.modal-back[hidden],.modal[hidden]{display:none}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.modal{
+  position:fixed;z-index:71;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(680px,calc(100vw - 28px));max-height:min(82vh,760px);
+  display:flex;flex-direction:column;
+  border-radius:20px;border:1px solid var(--line2);background:var(--panel);
+  box-shadow:0 40px 100px -30px rgba(0,0,0,.8), 0 6px 20px rgba(0,0,0,.4);
+  overflow:hidden;animation:pop .24s var(--ease);
+}
+@keyframes pop{from{opacity:0;transform:translate(-50%,-46%) scale(.97)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+.pv-top{display:flex;gap:18px;padding:20px 20px 16px;align-items:center;flex:none;position:relative}
+.pv-art{width:112px;height:112px;border-radius:13px;object-fit:cover;flex:none;background:var(--panel3);
+  box-shadow:0 14px 30px -14px rgba(0,0,0,.8)}
+.pv-art.ph{display:grid;place-items:center;color:var(--dim2)}
+.pv-art.ph svg{width:36px;height:36px}
+.pv-info{min-width:0;flex:1}
+.pv-kind{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent2);font-weight:750;margin-bottom:4px}
+.pv-title{font-size:20px;font-weight:750;letter-spacing:-.3px;line-height:1.25;overflow-wrap:anywhere}
+.pv-sub{color:var(--dim);font-size:13px;margin-top:4px}
+.pv-actions{display:flex;gap:8px;margin-top:13px;flex-wrap:wrap;align-items:center}
+.pv-x{position:absolute;right:12px;top:12px;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--dim);transition:.15s}
+.pv-x:hover{color:var(--text);background:var(--panel3)}
+.pv-x svg{width:16px;height:16px}
+.pv-list{border-top:1px solid var(--line);overflow:auto;padding:6px 8px;min-height:0}
+.pv-row{display:flex;align-items:center;gap:12px;padding:8px 8px;border-radius:9px}
+.pv-row:hover{background:var(--panel2)}
+.pv-row .n{width:22px;text-align:right;color:var(--dim2);font-variant-numeric:tabular-nums;font-size:12px;flex:none}
+.pv-row .t{flex:1;min-width:0}
+.pv-row .t b{display:block;font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-row .t span{color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.pv-row .d{color:var(--dim2);font-size:12px;font-variant-numeric:tabular-nums;flex:none}
+.pv-row.owned .t b{color:var(--dim)}
+.pv-row.owned .n{color:var(--accent2)}
+.pv-have{font-size:10.5px;font-weight:750;letter-spacing:.05em;text-transform:uppercase;color:var(--accent2);
+  padding:2px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--accent2) 40%, var(--line));
+  background:color-mix(in srgb,var(--accent2) 10%, transparent);flex:none}
+.pv-dl{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--dim);flex:none;
+  opacity:0;transition:.15s;border:1px solid transparent}
+.pv-row:hover .pv-dl,.pv-dl:focus-visible{opacity:1}
+.pv-dl:hover{color:var(--accent-ink);background:var(--accent);border-color:transparent}
+.pv-dl svg{width:14px;height:14px}
+.pv-dl.busy{opacity:1;color:var(--accent)}
+.pv-more{padding:10px 18px 14px;color:var(--dim2);font-size:12px;border-top:1px solid var(--line);flex:none}
+.pv-foot{padding:10px 18px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px;flex:none;color:var(--dim);font-size:12.5px}
+@media (max-width:560px){
+  .modal{top:auto;bottom:0;left:0;transform:none;width:100%;max-height:88vh;border-radius:20px 20px 0 0}
+  @keyframes pop{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:none}}
+  .pv-art{width:84px;height:84px}
+  .pv-title{font-size:18px}
+  .pv-dl{opacity:1}
+}
+
+/* ---------- library grid ---------- */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.card{
+  text-align:left;border-radius:14px;padding:10px;background:transparent;border:1px solid transparent;
+  transition:background .18s var(--ease), transform .18s var(--ease), border-color .18s;
+  position:relative; display:flex; flex-direction:column; gap:8px;
+}
+.card:hover{background:var(--panel);border-color:var(--line);transform:translateY(-2px)}
+.card:active{transform:scale(.985)}
+.art{position:relative;width:100%;aspect-ratio:1;border-radius:11px;overflow:hidden;background:var(--panel2);display:block;
+  box-shadow:0 8px 22px -12px rgba(0,0,0,.6)}
+.art img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .5s var(--ease), filter .3s}
+.card:hover .art img{transform:scale(1.05)}
+.art .ph{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim2);z-index:0}
+.art .ph svg{width:30%;height:30%}
+.art img{position:relative;z-index:1}
+.art .play{
+  position:absolute;right:9px;bottom:9px;width:36px;height:36px;border-radius:50%;
+  background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;
+  opacity:0;transform:translateY(8px) scale(.9);transition:.2s var(--ease);
+  box-shadow:0 8px 20px -6px rgba(0,0,0,.6);
+}
+.art .play svg{width:15px;height:15px;margin-left:2px}
+.card:hover .art .play,.card:focus-visible .art .play{opacity:1;transform:none}
+.card.playing .art img{filter:brightness(.82)}
+.card.playing .art .play{opacity:1;background:var(--text);color:var(--bg)}
+.card-t{font-weight:650;font-size:13.5px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.card-s{color:var(--dim);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
+.badge{font-size:10px;font-weight:750;letter-spacing:.04em;padding:2px 6px;border-radius:5px;border:1px solid var(--line);color:var(--dim);text-transform:uppercase;white-space:nowrap}
+.badge.mint{color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 40%, var(--line));background:color-mix(in srgb,var(--accent2) 10%, transparent)}
+.badge.gold{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%, var(--line));background:color-mix(in srgb,var(--warn) 10%, transparent)}
+
+/* ---------- first-run sign-in ---------- */
+.signin{
+  display:none; margin:0 0 22px; padding:26px 24px; border-radius:20px;
+  border:1px solid var(--line); background:
+    radial-gradient(700px 220px at 0% -40%, color-mix(in srgb,var(--accent) 16%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--panel), var(--bg2));
+  box-shadow:var(--shadow); text-align:center;
+}
+.signin.on{display:block; animation:viewin .3s var(--ease)}
+.signin .big-mark{width:52px;height:52px;border-radius:15px;margin:0 auto 14px;display:grid;place-items:center;
+  background:linear-gradient(145deg,var(--accent),var(--accent2));color:var(--accent-ink);
+  box-shadow:0 10px 26px -10px color-mix(in srgb,var(--accent) 70%, transparent)}
+.signin .big-mark svg{width:26px;height:26px}
+.signin h2{margin:0 0 6px;font-size:22px;letter-spacing:-.4px;font-weight:750}
+.signin p{margin:0 auto 16px;color:var(--dim);font-size:14px;max-width:440px;line-height:1.5}
+.signin .btn.signin-cta{height:46px;padding:0 24px;font-size:15px;border-radius:12px}
+.signin .fine{margin:14px auto 0;color:var(--dim2);font-size:12px;text-align:center}
+.signin.waiting .big-mark{animation:pulse 1.2s infinite}
+
+/* ---------- queue ---------- */
+.qlist{display:flex;flex-direction:column;gap:8px}
+.job{display:grid;grid-template-columns:1fr auto;gap:6px 14px;padding:13px 16px;border-radius:13px;border:1px solid var(--line);background:var(--panel);align-items:center}
+.job + .job{margin-top:0}
+.job .jt{min-width:0}
+.job .jt b{font-weight:700;font-size:13.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job .jt span{color:var(--dim2);font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job .jr{display:flex;align-items:center;gap:10px}
+.job .pill{font-size:11px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.job .pill.running{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%, var(--line))}
+.job .pill.waiting{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%, var(--line))}
+.job .pill.done{color:var(--accent2)} .job .pill.partial{color:var(--warn)} .job .pill.failed{color:var(--bad)}
+.job .lane{grid-column:1/-1;height:4px;border-radius:99px;background:var(--bg2);overflow:hidden}
+.job .lane i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent2),var(--accent));width:0;transition:width .4s var(--ease)}
+.job .lane.indet i{width:30%;animation:indet 1.3s var(--ease) infinite}
+@keyframes indet{from{transform:translateX(-120%)}to{transform:translateX(420%)}}
+.job .note{grid-column:1/-1;color:var(--dim2);font-size:11.5px;font-variant-numeric:tabular-nums}
+.job .log{grid-column:1/-1;max-height:150px;overflow:auto;font:12px/1.55 ui-monospace,"SF Mono",Menlo,monospace;color:var(--dim);background:var(--bg2);border-radius:9px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ---------- empty states ---------- */
+.empty{padding:52px 20px;text-align:center;color:var(--dim)}
+.empty .eic{width:54px;height:54px;border-radius:16px;margin:0 auto 14px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--line);color:var(--dim2)}
+.empty .eic svg{width:24px;height:24px}
+.empty b{display:block;color:var(--text);font-size:15px;font-weight:700;margin-bottom:4px}
+.skel{background:linear-gradient(90deg,var(--panel) 25%,var(--panel3) 37%,var(--panel) 63%);background-size:400% 100%;animation:sk 1.3s infinite linear;border-radius:11px}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+
+/* ---------- section rows for library ---------- */
+.sec-h{display:flex;align-items:center;gap:10px;margin:22px 2px 12px}
+.sec-h h3{margin:0;font-size:14.5px;font-weight:750;letter-spacing:-.1px}
+.sec-h .count{color:var(--dim2);font-size:12px}
+.row-scroll{display:grid;grid-auto-flow:column;grid-auto-columns:172px;gap:12px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x mandatory}
+.row-scroll .card{scroll-snap-align:start}
+
+/* ---------- player bar ---------- */
+.player{
+  position:fixed;left:0;right:0;bottom:0;z-index:60;
+  display:none;align-items:center;gap:14px;padding:10px 22px 12px;
+  background:color-mix(in srgb,var(--panel) 92%, transparent);
+  border-top:1px solid var(--line);backdrop-filter:blur(20px) saturate(1.3);-webkit-backdrop-filter:blur(20px) saturate(1.3);
+}
+.player.on{display:flex;animation:up .28s var(--ease)}
+@keyframes up{from{transform:translateY(100%)}to{transform:none}}
+.player .p-art{width:46px;height:46px;border-radius:9px;object-fit:cover;background:var(--panel3);flex:none}
+.player .p-info{min-width:0;width:min(240px,26vw)}
+.player .p-info b{display:block;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.player .p-info span{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.player .p-mid{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}
+.player .p-ctl{display:flex;align-items:center;gap:4px}
+.player .p-ctl button{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--dim);transition:.15s}
+.player .p-ctl button:hover{color:var(--text);background:var(--panel3)}
+.player .p-ctl button.play{width:40px;height:40px;border-radius:50%;background:var(--text);color:var(--bg)}
+.player .p-ctl button.play:hover{transform:scale(1.06);background:var(--text);color:var(--bg)}
+.player .p-ctl svg{width:16px;height:16px}
+.player .p-ctl button.play svg{width:17px;height:17px}
+.player .p-bar{display:flex;align-items:center;gap:9px;width:100%;max-width:560px}
+.player .p-bar span{font-size:11px;color:var(--dim2);font-variant-numeric:tabular-nums;width:34px;flex:none;text-align:center}
+input[type=range].seek{-webkit-appearance:none;appearance:none;flex:1;height:4px;border-radius:99px;background:var(--line2);outline:none;cursor:pointer}
+input[type=range].seek::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.5);transition:transform .1s}
+input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
+.player .p-right{display:flex;align-items:center;gap:4px;flex:none}
+.player .p-right button{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--dim);transition:.15s}
+.player .p-right button:hover{color:var(--text);background:var(--panel3)}
+.player .p-right svg{width:16px;height:16px}
+.vol{width:78px;-webkit-appearance:none;appearance:none;height:4px;border-radius:99px;background:var(--line2);outline:none;cursor:pointer}
+.vol::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:var(--text)}
+
+/* ---------- toast ---------- */
+.toasts{position:fixed;right:18px;bottom:88px;z-index:80;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:9px;padding:10px 14px;border-radius:11px;
+  background:var(--panel3);border:1px solid var(--line2);box-shadow:var(--shadow);font-size:13px;font-weight:600;
+  animation:toastin .25s var(--ease);max-width:min(420px,86vw)}
+.toast.bad{border-color:color-mix(in srgb,var(--bad) 55%, var(--line))}
+.toast svg{width:15px;height:15px;flex:none}
+@keyframes toastin{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+
+/* ---------- misc ---------- */
+.footer{color:var(--dim2);font-size:12px;margin-top:30px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.footer code{color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+.linkbtn{color:var(--accent2);font-weight:650;font-size:12.5px}
+.linkbtn:hover{text-decoration:underline}
+@media (max-width:820px){
+  .top{gap:8px 10px;padding:10px 14px;flex-wrap:wrap}
+  .searchwrap{order:5;flex-basis:100%;max-width:none}
+  .top-right{gap:6px}
+  .who{padding:5px 9px 5px 6px;font-size:12px}
+  main{padding:16px 14px 130px}
+  .cards{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px}
+  .player{padding:8px 12px 10px;gap:10px}
+  .player .p-info{width:auto;flex:1}
+  .player .p-right .vol{display:none}
+  .pv-art{width:72px;height:72px}
+}
+@media (max-width:520px){
+  .nav button{padding:7px 8px;font-size:12px}
+  .brand b{display:none}
+  .top-right{margin-left:auto}
+  .who #whoText{max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+  .cards{grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+    <b>spotisnatch</b>
+  </div>
+  <nav class="nav" aria-label="Views">
+    <button data-view="download" class="on">Download</button>
+    <button data-view="library">Library</button>
+    <button data-view="playlists">Your Spotify</button>
+    <button data-view="queue">Queue</button>
+  </nav>
+  <div class="searchwrap">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="search" class="search" type="search" placeholder="Search your files, playlists, or Spotify…" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="top-right">
+    <button id="themeBtn" class="iconbtn" title="Toggle theme" aria-label="Toggle theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="4"/></svg>
+    </button>
+    <button id="loginBtn" class="who" title="Spotify sign-in"><span class="dot"></span><span id="whoText">Sign in</span></button>
+  </div>
+</header>
+
+<main>
+  <!-- DOWNLOAD VIEW -->
+  <section class="view on" id="view-download">
+    <section class="signin" id="signinCard" role="region" aria-label="Connect Spotify">
+      <div class="big-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+      <h2 id="signinTitle">Connect your Spotify account</h2>
+      <p id="signinText">SpotiSnatch uses your own Spotify Premium account. Click below, approve in your browser, and you're set. It only takes a moment, and you only do it once.</p>
+      <button id="signinCta" class="btn primary signin-cta">Sign in with Spotify</button>
+      <p class="fine" id="signinFine">Your sign-in stays on this Mac in ~/.config/spotisnatch.</p>
+    </section>
+
+    <div class="hero">
+      <div class="hero-top">
+        <span class="eyebrow">Paste a link</span>
+        <span class="sep"></span>
+        <button id="nowBtn" class="btn small ghost" title="Use the track playing in the Spotify desktop app">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3 12.2V8.4l7-1.3v6.6a2.1 2.1 0 1 1-1.4-2V9.6l-4.2.8v6.1A2.1 2.1 0 1 1 9 15.2Z"/></svg>
+          Now playing
+        </button>
+      </div>
+      <textarea id="links" class="paste" spellcheck="false" placeholder="Track, album, playlist, artist, show or episode. https://open.spotify.com/track/…"></textarea>
+      <div class="hero-actions">
+        <button id="go" class="btn primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          Download
+        </button>
+        <div class="seg" id="fmtSeg" title="Output format">
+          <button data-f="original" class="on">Original</button>
+          <button data-f="wav">WAV</button>
+          <button data-f="aiff">AIFF</button>
+        </div>
+        <span class="meta-line"><kbd>⌘</kbd><kbd>↵</kbd> preview or download</span>
+      </div>
+    </div>
+
+    <div class="banner" id="quotaBanner" role="status">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <div><b>Spotify is rate-limiting the audio license</b><br><span id="quotaText">Waiting to resume automatically…</span></div>
+      <div class="grow"></div>
+      <button id="resumeBtn" class="btn small">Try now</button>
+    </div>
+
+    <div class="head" style="margin-bottom:8px">
+      <div><h2>Recent downloads</h2><p id="recentSub">From your Music folder</p></div>
+      <button class="linkbtn" id="openLib">See all in Library →</button>
+    </div>
+    <div class="cards" id="recentGrid"></div>
+  </section>
+
+  <!-- LIBRARY VIEW -->
+  <section class="view" id="view-library">
+    <div class="head">
+      <div><h2>Library</h2><p id="libSub">Everything you've downloaded</p></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="seg" id="libFilter">
+          <button data-k="all" class="on">All</button>
+          <button data-k="lossless">Lossless</button>
+          <button data-k="ogg">320k</button>
+        </div>
+        <button id="revealFolder" class="btn small">Open folder</button>
+      </div>
+    </div>
+    <div id="libGridWrap"><div class="cards" id="libGrid"></div></div>
+  </section>
+
+  <!-- QUEUE VIEW -->
+  <section class="view" id="view-queue">
+    <div class="head">
+      <div><h2>Queue</h2><p id="queueSub">Jobs in this session</p></div>
+      <button id="cancelBtn" class="btn small danger" style="display:none">Cancel current</button>
+    </div>
+    <div class="qlist" id="queueList"></div>
+  </section>
+
+  <!-- SPOTIFY LIBRARY + SEARCH RESULTS (shown inside download view via search) -->
+  <section class="view" id="view-playlists">
+    <div class="head">
+      <div><h2>Your Spotify</h2><p>Playlists and Liked Songs — click one to preview and download</p></div>
+      <button id="libRefresh" class="btn small">Refresh</button>
+    </div>
+    <div id="plGrid"><div class="cards" id="plCards"></div></div>
+  </section>
+
+  <div class="footer">
+    <span>Saved to <code id="outPath">…</code></span>
+    <span class="grow"></span>
+    <span>Files stay on this Mac. Personal use.</span>
+  </div>
+</main>
+
+<!-- PLAYER -->
+<div class="player" id="player">
+  <img id="pArt" class="p-art" alt="">
+  <div class="p-info"><b id="pTitle">—</b><span id="pArtist"></span></div>
+  <div class="p-mid">
+    <div class="p-ctl">
+      <button id="pPrev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 6h2v12H7zm3 6 8-6v12z"/></svg></button>
+      <button id="pPlay" class="play" aria-label="Play/pause"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+      <button id="pNext" aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 6h2v12h-2zM7 6l8 6-8 6z"/></svg></button>
+    </div>
+    <div class="p-bar">
+      <span id="pCur">0:00</span>
+      <input id="pSeek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+      <span id="pDur">0:00</span>
+    </div>
+  </div>
+  <div class="p-right">
+    <button id="pMute" aria-label="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg></button>
+    <input id="pVol" class="vol" type="range" min="0" max="100" value="80" aria-label="Volume">
+  </div>
+  <audio id="audio" preload="metadata"></audio>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="modal-back" id="modalBack" hidden></div>
+<div class="modal" id="preview" role="dialog" aria-modal="true" aria-label="Preview" hidden></div>
+
+<script>
+"use strict";
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime = (ms) => { const s = Math.max(0, Math.round((ms||0)/1000)); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); };
+const fmtBytes = (n) => n>=1e9 ? (n/1e9).toFixed(2)+" GB" : n>=1e6 ? (n/1e6).toFixed(1)+" MB" : Math.round(n/1e3)+" KB";
+const svg = {
+  note:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>`,
+  play:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`,
+  pause:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>`,
+  list:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>`,
+  check:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`,
+  alert:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9"/></svg>`,
+  heart:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.8 8.3 2.9 4.5 6.5 4.5c2 0 3.6 1 4.5 2.3l1 1.3 1-1.3c.9-1.3 2.5-2.3 4.5-2.3 3.6 0 5.7 3.8 4.1 7.3C19.5 16.4 12 21 12 21z"/></svg>`,
+};
+
+// ---------------------------------------------------------------- state
+const state = {
+  view: "download",
+  fmt: localStorage.getItem("sf.fmt") || "original",
+  authed: false,
+  login: null,
+  files: [],
+  fileFilter: "all",
+  libFilter: "all",
+  library: null,
+  libraryLoading: false,
+  playingPath: null,
+  queue: [],
+  rate: null,
+  preview: null,
+};
+
+// ---------------------------------------------------------------- theme
+(function(){
+  const saved = localStorage.getItem("sf.theme");
+  if (saved === "light") document.documentElement.setAttribute("data-theme","light");
+  $("#themeBtn").addEventListener("click", () => {
+    const light = document.documentElement.getAttribute("data-theme") === "light";
+    if (light) { document.documentElement.removeAttribute("data-theme"); localStorage.setItem("sf.theme","dark"); }
+    else { document.documentElement.setAttribute("data-theme","light"); localStorage.setItem("sf.theme","light"); }
+  });
+})();
+
+function toast(msg, bad=false){
+  const t = document.createElement("div");
+  t.className = "toast" + (bad ? " bad" : "");
+  t.innerHTML = (bad ? svg.alert : svg.check) + `<span>${esc(msg)}</span>`;
+  $("#toasts").appendChild(t);
+  setTimeout(()=>{ t.style.transition="opacity .25s, transform .25s"; t.style.opacity="0"; t.style.transform="translateY(6px)"; setTimeout(()=>t.remove(), 260); }, 3200);
+}
+
+// ---------------------------------------------------------------- view switch
+function setView(v){
+  state.view = v;
+  // A search in progress owns the screen; navigating away ends it.
+  if ((v !== "search") && $("#search").value.trim()){ $("#search").value = ""; }
+  const sv = $("#searchView");
+  if (sv) sv.classList.remove("on");
+  $$(".nav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  $$(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + v));
+  if (v === "library") refreshFiles();
+  if (v === "queue") renderQueue();
+  if (v === "download") refreshFiles();
+  if (v === "playlists" && !state.library) loadSpotifyLibrary();
+}
+$$(".nav button").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+$("#openLib").addEventListener("click", () => setView("library"));
+
+// ---------------------------------------------------------------- format seg
+(function(){
+  $$("#fmtSeg button").forEach(b => {
+    b.classList.toggle("on", b.dataset.f === state.fmt);
+    b.addEventListener("click", () => {
+      state.fmt = b.dataset.f;
+      localStorage.setItem("sf.fmt", state.fmt);
+      $$("#fmtSeg button").forEach(x => x.classList.toggle("on", x === b));
+    });
+  });
+})();
+
+// ---------------------------------------------------------------- status + quota polling
+let pollTimer = null;
+async function poll(){
+  try{
+    const s = await (await fetch("/api/status")).json();
+    applyStatus(s);
+    const j = await (await fetch("/api/jobs")).json();
+    state.queue = j.jobs || [];
+    state.rate = j.rate_limit || s.rate_limit || null;
+    renderQuota(state.rate);
+    renderQueue();
+    const active = state.queue.some(x => ["queued","running","waiting"].includes(x.status));
+    $("#cancelBtn").style.display = active ? "" : "none";
+    if (!active) refreshFiles();
+  }catch(e){}
+}
+function applyStatus(s){
+  state.authed = s.authed;
+  state.login = s.login;
+  $("#outPath").textContent = s.out || "…";
+  const who = $("#loginBtn"), txt = $("#whoText");
+  who.classList.remove("on","pending");
+  if (s.authed){ who.classList.add("on"); txt.textContent = "Signed in"; who.title = "Signed in to Spotify"; }
+  else if (s.login === "pending"){ who.classList.add("pending"); txt.textContent = "Approve in browser…"; }
+  else if (s.login && s.login.startsWith("error:")){ txt.textContent = "Sign in failed — retry"; }
+  else { txt.textContent = "Sign in"; }
+  // First-run card: shown whenever there's no connected a Spotify account yet.
+  const card = $("#signinCard");
+  if (card){
+    card.classList.toggle("on", !s.authed);
+    card.classList.toggle("waiting", s.login === "pending");
+    const t = $("#signinTitle"), p = $("#signinText"), cta = $("#signinCta"), fine = $("#signinFine");
+    if (s.authed){
+      // hidden
+    } else if (s.login === "pending"){
+      t.textContent = "Finish signing in"; p.textContent = "Your browser is open on Spotify's authorize page. Approve the request and this card will clear on its own.";
+      cta.textContent = "Waiting for approval…"; cta.disabled = true; fine.textContent = "Approve in the browser tab, then come back here.";
+    } else if (s.login && s.login.startsWith("error:")){
+      t.textContent = "Sign-in didn't go through"; p.textContent = "Something stopped the sign-in: " + s.login.replace("error:","").trim();
+      cta.textContent = "Try signing in again"; cta.disabled = false; fine.textContent = "You can retry as many times as you like.";
+    } else {
+      t.textContent = "Connect your Spotify account"; p.textContent = "SpotiSnatch uses your own Spotify Premium account. Click below, approve in your browser, and you're set. It only takes a moment, and you only do it once.";
+      cta.textContent = "Sign in with Spotify"; cta.disabled = false; fine.textContent = "Your sign-in stays on this Mac in ~/.config/spotisnatch.";
+    }
+  }
+}
+function renderQuota(r){
+  const b = $("#quotaBanner");
+  if (!r || !r.waiting || !(r.seconds > 0)){ b.classList.remove("on"); return; }
+  b.classList.add("on");
+  const m = Math.floor(r.seconds/60), sec = r.seconds%60;
+  const timed = m > 0 ? `${m}m ${String(sec).padStart(2,"0")}s` : `${sec}s`;
+  $("#quotaText").innerHTML = `Spotify's license endpoint is cooling down. Downloads resume by themselves in <span class="big">${timed}</span>${r.streak>1?` (attempt ${r.streak})`:""}.`;
+}
+setInterval(poll, 1000);
+poll();
+
+// ---------------------------------------------------------------- files
+async function refreshFiles(){
+  try{
+    const d = await (await fetch("/api/files")).json();
+    state.files = d.files || [];
+    renderRecent();
+    renderLib();
+  }catch(e){}
+}
+function fileCard(f, opts={}){
+  const cover = `/api/cover?path=${encodeURIComponent(f.path)}`;
+  const playing = state.playingPath === f.path && !audio.paused;
+  const fmtName = (f.format||"").toUpperCase() === "OGG" ? "VORBIS" : (f.format||"").toUpperCase();
+  const losslessBadge = f.lossless ? `<span class="badge mint">${esc(fmtName)}${f.bit_depth?` · ${f.bit_depth}-BIT`:""}</span>` : `<span class="badge">${esc(fmtName)}</span>`;
+  const rate = f.lossless
+    ? `${(f.sample_rate/1000).toFixed(1)} kHz${f.bit_depth?` · ${f.bit_depth}-bit`:""}`
+    : `${Math.round(f.bitrate_kbps/10)/10*10 ? Math.round(f.bitrate_kbps/10)*10 : f.bitrate_kbps} kbps`;
+  const el = document.createElement("div");
+  el.className = "card" + (playing ? " playing" : "");
+  el.tabIndex = 0;
+  el.innerHTML = `
+    <span class="art">
+      <span class="ph">${svg.note}</span>
+      <img loading="lazy" src="${cover}" alt="" onload="this.style.opacity=1" onerror="this.remove()" style="opacity:0">
+      <span class="play">${playIcon(playing)}</span>
+    </span>
+    <div>
+      <div class="card-t">${esc(f.title)}</div>
+      <div class="card-s">${esc(f.artist || "Unknown artist")}</div>
+      <div class="card-badges" title="${esc(rate)}">${losslessBadge}<span class="badge">${fmtTime(f.duration_ms)}</span></div>
+    </div>`;
+  el.addEventListener("click", (ev) => {
+    if (ev.target.closest(".play")) { togglePlay(f); }
+    else { togglePlay(f); }
+  });
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); reveal(f.path); });
+  return el;
+}
+function playIcon(playing){ return playing ? svg.pause : svg.play; }
+function reveal(path){ fetch("/api/reveal", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path})}); }
+
+function renderRecent(){
+  const grid = $("#recentGrid");
+  const files = state.files.slice(0, 8);
+  $("#recentSub").textContent = state.files.length ? `${state.files.length} file${state.files.length===1?"":"s"} · ${state.files.filter(f=>f.lossless).length} lossless · from your Music folder` : "From your Music folder";
+  if (!files.length){
+    grid.className = "";
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="eic">${svg.note}</div><b>Nothing downloaded yet</b>Paste a Spotify link above to start.</div>`;
+    return;
+  }
+  grid.className = "cards";
+  grid.innerHTML = "";
+  files.forEach(f => grid.appendChild(fileCard(f)));
+}
+
+function renderLib(){
+  const grid = $("#libGrid");
+  const list = state.files.filter(f => state.libFilter === "all" ? true : state.libFilter === "lossless" ? f.lossless : !f.lossless);
+  $("#libSub").textContent = `${state.files.length} file${state.files.length===1?"":"s"} · ${fmtBytes(state.files.reduce((a,f)=>a+f.size_bytes,0))} on disk`;
+  if (!list.length){
+    grid.className = "";
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="eic">${svg.list}</div><b>${state.files.length ? "No files match that filter" : "Your library is empty"}</b>${state.files.length ? "Try a different filter." : "Downloaded tracks will appear here."}</div>`;
+    return;
+  }
+  grid.className = "cards";
+  grid.innerHTML = "";
+  list.forEach(f => grid.appendChild(fileCard(f)));
+}
+$$("#libFilter button").forEach(b => b.addEventListener("click", () => {
+  state.libFilter = b.dataset.k;
+  $$("#libFilter button").forEach(x => x.classList.toggle("on", x === b));
+  renderLib();
+}));
+$("#revealFolder").addEventListener("click", () => {
+  fetch("/api/reveal", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: state.files[0]?.path || ""})});
+});
+
+// ---------------------------------------------------------------- player
+const audio = $("#audio");
+let playList = [], playIdx = 0;
+function togglePlay(f){
+  if (state.playingPath === f.path){
+    if (audio.paused) audio.play().catch(()=>{}); else audio.pause();
+    return;
+  }
+  playList = state.files;
+  playIdx = Math.max(0, playList.findIndex(x => x.path === f.path));
+  loadTrack(playList[playIdx], true);
+}
+function loadTrack(f, play){
+  if (!f) return;
+  state.playingPath = f.path;
+  audio.src = `/api/audio?path=${encodeURIComponent(f.path)}`;
+  $("#pTitle").textContent = f.title;
+  $("#pArtist").textContent = [f.artist, f.album].filter(Boolean).join(" · ");
+  $("#pArt").src = `/api/cover?path=${encodeURIComponent(f.path)}`;
+  $("#pArt").onerror = () => { $("#pArt").style.background = "var(--panel3)"; };
+  $("#player").classList.add("on");
+  if (play) audio.play().catch(()=>{});
+  renderRecent(); renderLib(); updatePlayBtn();
+}
+function updatePlayBtn(){ $("#pPlay").innerHTML = audio.paused ? svg.play : svg.pause; }
+audio.addEventListener("play", () => { updatePlayBtn(); renderRecent(); renderLib(); });
+audio.addEventListener("pause", () => { updatePlayBtn(); renderRecent(); renderLib(); });
+audio.addEventListener("ended", () => { if (playIdx+1 < playList.length){ playIdx++; loadTrack(playList[playIdx], true); } });
+audio.addEventListener("timeupdate", () => {
+  if (!audio.duration) return;
+  $("#pCur").textContent = fmtTime(audio.currentTime*1000);
+  $("#pDur").textContent = fmtTime(audio.duration*1000);
+  $("#pSeek").value = Math.round(audio.currentTime/audio.duration*1000);
+});
+$("#pPlay").addEventListener("click", () => { if (audio.paused) audio.play().catch(()=>{}); else audio.pause(); });
+$("#pNext").addEventListener("click", () => { if (playIdx+1 < playList.length){ playIdx++; loadTrack(playList[playIdx], true); } });
+$("#pPrev").addEventListener("click", () => {
+  if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+  if (playIdx > 0){ playIdx--; loadTrack(playList[playIdx], true); }
+});
+$("#pSeek").addEventListener("input", () => { if (audio.duration) audio.currentTime = $("#pSeek").value/1000*audio.duration; });
+$("#pVol").addEventListener("input", () => { audio.volume = $("#pVol").value/100; audio.muted = false; });
+$("#pMute").addEventListener("click", () => { audio.muted = !audio.muted; });
+
+// ---------------------------------------------------------------- preview
+function iconFor(kind){
+  if (kind === "liked") return svg.heart;
+  if (kind === "artist") return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>`;
+  return svg.note;
+}
+function closePreview(){
+  $("#preview").hidden = true;
+  $("#modalBack").hidden = true;
+  document.body.style.overflow = "";
+}
+function openPreview(){
+  $("#preview").hidden = false;
+  $("#modalBack").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+$("#modalBack").addEventListener("click", closePreview);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#preview").hidden) closePreview();
+});
+
+async function previewLink(link){
+  const box = $("#preview");
+  box.innerHTML = `<div class="pv-top"><div class="pv-art skel"></div><div class="pv-info"><div class="skel" style="width:30%;height:12px;margin-bottom:10px"></div><div class="skel" style="width:70%;height:22px;margin-bottom:10px"></div><div class="skel" style="width:40%;height:12px"></div></div></div>`;
+  openPreview();
+  try{
+    const d = await (await fetch("/api/preview?url=" + encodeURIComponent(link))).json();
+    if (!d.ok){
+      box.innerHTML = `<div class="pv-top"><div class="pv-art ph">${svg.alert}</div><div class="pv-info"><div class="pv-kind">Couldn't read that link</div><div class="pv-title">${esc(d.error || "Try pasting it again")}</div><div class="pv-actions"><button class="btn ghost" id="pvClose">Close</button></div></div></div>`;
+      $("#pvClose").addEventListener("click", closePreview);
+      return;
+    }
+    state.preview = d;
+    const kindLabel = {liked:"Liked Songs", track:"Track", album:"Album", playlist:"Playlist", artist:"Artist", show:"Show", episode:"Episode"}[d.kind] || d.kind;
+    const coverHtml = d.cover && /^https?:/.test(d.cover) ? `<img class="pv-art" src="${esc(d.cover)}" alt="">` : `<div class="pv-art ph">${iconFor(d.kind)}</div>`;
+    const items = d.items || [];
+    const total = d.total ?? items.length;
+    const have = d.downloaded ?? 0;
+    const missing = total - have;
+    const dur = items.reduce((a,x)=>a+(x.duration_ms||0),0);
+    const shown = items.slice(0, 100);
+    const rows = shown.map((it, i) => `
+      <div class="pv-row ${it.downloaded ? "owned" : ""}" data-uri="${esc(it.uri)}">
+        <span class="n">${it.downloaded ? "✓" : i+1}</span>
+        <div class="t"><b>${esc(it.title)}</b><span>${esc(it.artist)}${it.album && d.kind !== "track" ? " · " + esc(it.album) : ""}</span></div>
+        ${it.downloaded ? `<span class="pv-have">Have it</span>` : ""}
+        <span class="d">${fmtTime(it.duration_ms)}</span>
+        <button class="pv-dl" data-uri="${esc(it.uri)}" title="${it.downloaded ? "Download again" : "Download this track"}" aria-label="Download ${esc(it.title)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg>
+        </button>
+      </div>`).join("");
+    const more = total > shown.length ? `<div class="pv-more">Showing ${shown.length} of ${total} tracks</div>` : "";
+    const dlLabel = missing > 0
+      ? `Download ${missing} track${missing===1?"":"s"}${have ? ` <span style="opacity:.7">(${have} already in library)</span>` : ""}`
+      : `All ${total} already downloaded`;
+    const dlBtn = total > 0
+      ? `<button class="btn primary" id="pvDl" ${missing===0 ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>${dlLabel}</button>`
+      : "";
+    box.innerHTML = `
+      <div class="pv-top">
+        ${coverHtml}
+        <div class="pv-info">
+          <div class="pv-kind">${esc(kindLabel)}${have ? ` · ${have}/${total} downloaded` : ""}</div>
+          <div class="pv-title">${esc(d.title)}</div>
+          <div class="pv-sub">${total} track${total===1?"":"s"} · ${fmtTime(dur)}${have ? ` · <span style="color:var(--accent2)">${have} already in your library</span>` : ""}</div>
+          <div class="pv-actions">${dlBtn}</div>
+        </div>
+        <button class="pv-x" id="pvClose" aria-label="Close preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      ${rows ? `<div class="pv-list">${rows}</div>` : ""}${more}`;
+    const pvImg = box.querySelector("img.pv-art");
+    if (pvImg) pvImg.addEventListener("error", () => { const ph = document.createElement("div"); ph.className = "pv-art ph"; ph.innerHTML = iconFor(d.kind); pvImg.replaceWith(ph); });
+    $("#pvClose").addEventListener("click", closePreview);
+    const dl = $("#pvDl");
+    if (dl) dl.addEventListener("click", () => {
+      // Download only the tracks not already in the library.
+      const todo = items.filter(x => !x.downloaded).map(x => x.uri);
+      if (todo.length) enqueue(todo.join("\n"));
+      closePreview();
+    });
+    // Per-row download buttons
+    box.querySelectorAll(".pv-dl").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const uri = btn.dataset.uri;
+        btn.classList.add("busy");
+        btn.disabled = true;
+        await enqueue(uri, true);
+        btn.classList.remove("busy");
+        btn.disabled = false;
+        const row = btn.closest(".pv-row");
+        if (row){ row.classList.add("owned"); const n = row.querySelector(".n"); if (n) n.textContent = "✓"; }
+      });
+    });
+  }catch(e){
+    box.innerHTML = `<div class="pv-top"><div class="pv-art ph">${svg.alert}</div><div class="pv-info"><div class="pv-kind">Couldn't read that link</div><div class="pv-title">${esc(e.message)}</div><div class="pv-actions"><button class="btn ghost" id="pvClose">Close</button></div></div></div>`;
+    $("#pvClose").addEventListener("click", closePreview);
+  }
+}
+
+// ---------------------------------------------------------------- enqueue
+async function enqueue(url, quiet=false){
+  if (!url || !url.trim()) return;
+  const r = await fetch("/api/download", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({url, format: state.fmt})});
+  const d = await r.json();
+  if (d.ids && d.ids.length && !quiet){ toast(`${d.ids.length} job${d.ids.length>1?"s":""} queued`); poll(); }
+  if (d.ids && d.ids.length && quiet){ toast("Queued"); poll(); }
+}
+$("#go").addEventListener("click", async () => {
+  const text = $("#links").value.trim();
+  if (!text){ $("#links").focus(); return; }
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (tokens.length === 1){
+    // One link: open the preview so you can see what it is (and what you already have) before downloading.
+    previewLink(tokens[0]);
+    $("#links").value = "";
+    return;
+  }
+  // Several links: queue them all directly.
+  await enqueue(text);
+  $("#links").value = "";
+});
+$("#links").addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter"){ e.preventDefault(); $("#go").click(); }
+});
+$("#nowBtn").addEventListener("click", async () => {
+  const d = await (await fetch("/api/nowplaying")).json();
+  if (d.ok){ previewLink(d.url); toast(`Now playing: ${d.artist} — ${d.title}`); }
+  else toast(d.error || "Couldn't read Spotify", true);
+});
+async function startSignIn(){
+  await fetch("/api/login", {method:"POST"});
+  toast("Finish signing in in your browser");
+  poll();
+}
+$("#signinCta").addEventListener("click", startSignIn);
+$("#loginBtn").addEventListener("click", async () => {
+  if (state.authed) return;
+  await fetch("/api/login", {method:"POST"});
+  toast("Finish signing in in your browser");
+  poll();
+});
+$("#resumeBtn").addEventListener("click", async () => {
+  await fetch("/api/resume", {method:"POST"});
+  toast("Resuming downloads");
+  poll();
+});
+$("#cancelBtn").addEventListener("click", async () => {
+  await fetch("/api/cancel", {method:"POST"});
+  toast("Stopping after the current request…");
+});
+
+// ---------------------------------------------------------------- queue rendering
+function renderQueue(){
+  const box = $("#queueList");
+  const jobs = [...state.queue].reverse();
+  const active = jobs.filter(j => ["queued","running","waiting"].includes(j.status)).length;
+  $("#queueSub").textContent = jobs.length ? `${jobs.length} job${jobs.length===1?"":"s"}${active?` · ${active} active`:""}` : "Jobs in this session";
+  if (!jobs.length){
+    box.innerHTML = `<div class="empty"><div class="eic">${svg.list}</div><b>No jobs yet</b>Paste a link in Download to queue one.</div>`;
+    return;
+  }
+  const key = JSON.stringify(jobs.map(j => [j.id,j.status,j.done,j.total,j.note,j.lines.length,j.title]));
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = "";
+  for (const j of jobs){
+    const el = document.createElement("div");
+    el.className = "job";
+    const bar = j.total ? Math.min(100, Math.round(100*j.done/j.total)) : 0;
+    const indet = ["running","waiting"].includes(j.status) && !j.total;
+    const pillText = j.status === "waiting" ? "waiting" : j.status;
+    const progress = j.total ? `${j.done}/${j.total}` : "";
+    const lines = (j.lines||[]).slice(-30).map(l => {
+      const cls = l.startsWith("✓") ? "good" : l.includes("❌") ? "bad" : "";
+      return `<span class="${cls}">${esc(l)}</span>`;
+    }).join("\n");
+    el.innerHTML = `
+      <div class="jt"><b>${esc(j.title || j.url)}</b><span>${esc(j.url)}</span></div>
+      <div class="jr"><span class="pill ${j.status}">${esc(pillText)} ${progress}</span>${j.note && j.status==="running" ? `<span class="note" style="grid-column:auto">${esc(j.note)}</span>`:""}</div>
+      <div class="lane ${indet?"indet":""}"><i style="width:${indet?30:bar}%"></i></div>
+      ${j.lines && j.lines.length ? `<div class="log">${lines}</div>` : ""}`;
+    box.appendChild(el);
+  }
+}
+
+// ---------------------------------------------------------------- search
+let searchTimer = null;
+$("#search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("#search").value.trim();
+  searchTimer = setTimeout(() => doSearch(q), 260);
+});
+async function doSearch(q){
+  if (!q){ setView(state.view === "search" ? "download" : state.view); return; }
+  // 1) local file results first (instant)
+  const local = state.files.filter(f => (f.title+" "+f.artist+" "+f.album).toLowerCase().includes(q.toLowerCase()));
+  showSearchResults(q, local);
+  // 2) spotify results (async)
+  if (state.authed){
+    try{
+      const d = await (await fetch("/api/search?q=" + encodeURIComponent(q))).json();
+      if (d.ok && $("#search").value.trim() === q) showSearchResults(q, local, d.items || []);
+    }catch(e){}
+  }
+}
+function showSearchResults(q, local, remote){
+  state.view = "search";
+  $$(".nav button").forEach(b => b.classList.remove("on"));
+  let wrap = $("#searchView");
+  if (!wrap){
+    wrap = document.createElement("section");
+    wrap.id = "searchView"; wrap.className = "view";
+    const footer = $(".footer");
+    if (footer) footer.parentNode.insertBefore(wrap, footer); else $("main").appendChild(wrap);
+  }
+  $$(".view").forEach(s => s.classList.remove("on"));
+  wrap.classList.add("on");
+  const localHtml = local.length ? `<div class="head"><div><h2>In your library</h2><p>${local.length} match${local.length===1?"":"es"} for “${esc(q)}”</p></div></div><div class="cards" id="srLocal"></div>` : "";
+  const remoteHtml = `
+    <div class="head" style="margin-top:${local.length?26:0}px"><div><h2>On Spotify</h2><p>Click a track to preview and download</p></div></div>
+    <div id="srRemote" class="qlist">${remote === undefined ? `<div class="job"><div class="jt"><b>Searching Spotify…</b></div></div>` : remote.length ? remote.map(it => `
+      <button class="job" style="text-align:left;cursor:pointer" data-uri="${esc(it.uri)}">
+        <div class="jt"><b>${esc(it.title)}</b><span>${esc(it.artist)}${it.album?` · ${esc(it.album)}`:""}</span></div>
+        <div class="jr"><span class="pill">${fmtTime(it.duration_ms)}</span></div>
+      </button>`).join("") : `<div class="empty"><b>No tracks found</b>Try a different spelling.</div>`}</div>`;
+  wrap.innerHTML = localHtml + remoteHtml;
+  if (local.length){
+    const g = $("#srLocal"); local.forEach(f => g.appendChild(fileCard(f)));
+  }
+  $$("#srRemote [data-uri]").forEach(b => b.addEventListener("click", () => previewLink(b.dataset.uri)));
+}
+
+// ---------------------------------------------------------------- spotify library
+async function loadSpotifyLibrary(force=false){
+  if (state.libraryLoading) return;
+  state.libraryLoading = true;
+  const grid = $("#plCards");
+  if (!state.library){
+    grid.innerHTML = Array.from({length: 10}).map(() => `<div class="card"><div class="art skel"></div><div class="skel" style="height:12px;width:80%"></div><div class="skel" style="height:10px;width:50%"></div></div>`).join("");
+  }
+  try{
+    const d = await (await fetch("/api/library")).json();
+    if (!d.ok){ grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>Couldn't load your Spotify library</b>${esc(d.error||"")}</div>`; return; }
+    state.library = d.items;
+    grid.innerHTML = "";
+    for (const it of d.items){
+      const el = document.createElement("button");
+      el.className = "card";
+      const kind = it.kind === "liked" ? "Liked Songs" : `${it.count} tracks`;
+      el.innerHTML = `
+        <span class="art">
+          ${it.cover ? `<img loading="lazy" src="${esc(it.cover)}" alt="">` : `<span class="ph">${iconFor(it.kind)}</span>`}
+        </span>
+        <div><div class="card-t">${esc(it.name)}</div><div class="card-s">${esc(kind)}${it.owner ? " · " + esc(it.owner) : ""}</div></div>`;
+      el.addEventListener("click", () => previewLink(it.uri));
+      grid.appendChild(el);
+    }
+  }catch(e){ grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>Couldn't load your Spotify library</b>${esc(e.message)}</div>`; }
+  finally { state.libraryLoading = false; }
+}
+$("#libRefresh").addEventListener("click", () => { state.library = null; loadSpotifyLibrary(true); });
+
+// initial data
+refreshFiles();
+</script>
+</body>
+</html>
