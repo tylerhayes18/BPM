@@ -55,6 +55,7 @@ echo "✓ binary -> $BIN"
 if [[ -n "$APP_TAR" ]]; then
   echo "→ Installing SpotiSnatch.app on your Desktop…"
   curl -fsSL "$APP_TAR" -o "$TMP/app.tar.gz"
+  mkdir -p "$HOME/Desktop"
   rm -rf "$APP"
   tar -xzf "$TMP/app.tar.gz" -C "$HOME/Desktop"
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
