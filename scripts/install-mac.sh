@@ -123,6 +123,14 @@ PLIST
   fi
 fi
 
+# Apple Music support: installs the small Python bridge the first time, if a
+# Python interpreter is already on the machine. Otherwise the app does it on
+# first use of the Apple Music tab.
+if command -v uv >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+  echo "→ Preparing Apple Music support (one-time, about 70 MB)…"
+  "$BIN" setup-apple 2>&1 | tail -1 || true
+fi
+
 echo
 echo "Done. Opening SpotiSnatch — sign in with your Spotify account when the browser asks."
 open "$APP" 2>/dev/null || open "http://127.0.0.1:7891/" 2>/dev/null || true

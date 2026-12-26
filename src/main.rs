@@ -4,7 +4,12 @@
 //! link, sign in once with Spotify, and download tracks / albums / playlists /
 //! artist top tracks at the best quality Spotify itself streams.
 
+mod apple;
 mod engine;
+
+/// The Apple Music bridge (gamdl driver) is embedded so the released binary is
+/// self-contained; it is written to the config dir on demand.
+const AM_BRIDGE_SRC: &str = include_str!("../scripts/am_bridge.py");
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -60,6 +65,8 @@ enum Cmd {
     Outdir,
     /// Handle a spotisnatch:// URL (used as macOS URL handler)
     Url { url: String },
+    /// Install the Apple Music components (gamdl) into the config folder
+    SetupApple,
 }
 
 fn config_dir() -> PathBuf {
@@ -151,6 +158,9 @@ struct Job {
     id: u64,
     url: String,
     title: String,
+    /// spotify | apple
+    #[serde(default)]
+    service: String,
     /// queued | running | waiting | done | failed | partial | cancelled
     status: String,
     lines: Vec<String>,
@@ -169,6 +179,8 @@ struct AppState {
     out: PathBuf,
     tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
     login_state: Arc<Mutex<Option<String>>>,
+    apple: Arc<apple::Apple>,
+    apple_login: Arc<Mutex<Option<String>>>,
 }
 
 fn now_ts() -> u64 {
@@ -185,6 +197,7 @@ fn new_job(state: &AppState, url: &str, title: &str) -> u64 {
         id,
         url: url.to_string(),
         title: title.to_string(),
+        service: service_of(url).to_string(),
         status: "queued".into(),
         lines: Vec::new(),
         note: String::new(),
@@ -278,6 +291,16 @@ fn load_jobs(state: &AppState) {
 
 fn state_default_format() -> engine::OutFormat {
     engine::OutFormat::Original
+}
+
+/// Which music service a link belongs to.
+fn service_of(url: &str) -> &'static str {
+    let u = url.trim().to_ascii_lowercase();
+    if u.starts_with("apple:") || u.contains("music.apple.com") || u.contains("classical.music.apple.com") {
+        "apple"
+    } else {
+        "spotify"
+    }
 }
 
 // ------------------------------------------------------------------ job runner
@@ -410,7 +433,181 @@ async fn run_job(state: AppState, id: u64, url: String, want: engine::OutFormat)
 async fn worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
     while let Some((id, url, want)) = rx.recv().await {
         engine::clear_cancel();
-        run_job(state.clone(), id, url, want).await;
+        if service_of(&url) == "apple" {
+            run_apple_job(state.clone(), id, url, want).await;
+        } else {
+            run_job(state.clone(), id, url, want).await;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ apple music
+
+/// Forward bridge events (sign-in prompts, download progress) into the job
+/// list and the Apple login state.
+fn spawn_apple_event_pump(state: AppState) {
+    let mut rx = state.apple.subscribe();
+    tokio::spawn(async move {
+        // Also ask the bridge for its status once so a cached Apple session is
+        // picked up without the UI having to poke it.
+        loop {
+            match rx.recv().await {
+                Ok(ev) => handle_apple_event(&state, &ev),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn handle_apple_event(state: &AppState, ev: &Value) {
+    let name = ev.get("event").and_then(|x| x.as_str()).unwrap_or("");
+    match name {
+        "bridge_exited" => {
+            log::info!("Apple Music bridge exited");
+        }
+        "login_need_credentials" => {
+            *state.apple_login.lock().unwrap() = Some("need_credentials".into());
+        }
+        "login_need_2fa" => {
+            *state.apple_login.lock().unwrap() = Some("need_2fa".into());
+        }
+        "login_done" => {
+            *state.apple_login.lock().unwrap() = Some("done".into());
+        }
+        "login_error" => {
+            let msg = ev.get("message").and_then(|x| x.as_str()).unwrap_or("sign-in failed");
+            *state.apple_login.lock().unwrap() = Some(format!("error: {msg}"));
+        }
+        "download_plan" | "download_item" | "download_done_item" | "download_item_error"
+        | "download_finished" | "download_error" | "download_progress" => {
+            let Some(id) = ev.get("id").and_then(|x| x.as_u64()) else { return };
+            match name {
+                "download_plan" => {
+                    if let Some(t) = ev.get("total").and_then(|x| x.as_u64()) {
+                        with_job(state, id, |j| j.total = t as usize);
+                    }
+                }
+                "download_item" => {
+                    let idx = ev.get("index").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let total = ev.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let title = ev.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                    let artist = ev.get("artist").and_then(|x| x.as_str()).unwrap_or("");
+                    with_job(state, id, |j| {
+                        j.total = total as usize;
+                        j.done = idx.saturating_sub(1) as usize;
+                        j.note = format!("{idx}/{total}");
+                    });
+                    push_line(state, id, format!("[{idx}/{total}] → {artist} — {title}"));
+                }
+                "download_progress" => {
+                    let stage = ev.get("stage").and_then(|x| x.as_str()).unwrap_or("");
+                    let st = ev.get("state").and_then(|x| x.as_str()).unwrap_or("");
+                    if st == "started" && !stage.is_empty() && stage != "downloading" {
+                        // keep the note quiet; detailed stages are noisy
+                    }
+                }
+                "download_done_item" => {
+                    let idx = ev.get("index").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let total = ev.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let title = ev.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                    let artist = ev.get("artist").and_then(|x| x.as_str()).unwrap_or("");
+                    let status = ev.get("status").and_then(|x| x.as_str()).unwrap_or("downloaded");
+                    let codec = ev.get("codec").and_then(|x| x.as_str()).unwrap_or("");
+                    let bytes = ev.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+                    with_job(state, id, |j| {
+                        j.done = idx as usize;
+                        if total > 0 { j.total = total as usize; }
+                    });
+                    let label = match codec {
+                        "alac-hires" => "ALAC hi-res",
+                        "alac-lossless" | "alac" => "ALAC lossless",
+                        "aac" => "AAC 256k",
+                        other if !other.is_empty() => other,
+                        _ => "audio",
+                    };
+                    let mark = if status == "skipped" { "⏭" } else { "✓" };
+                    push_line(
+                        state,
+                        id,
+                        format!("[{idx}/{total}] {mark} {artist} — {title} [{label}] ({:.1} MB)", bytes as f64 / 1_048_576.0),
+                    );
+                }
+                "download_item_error" => {
+                    let idx = ev.get("index").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let title = ev.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                    let err = ev.get("error").and_then(|x| x.as_str()).unwrap_or("failed");
+                    push_line(state, id, format!("[{idx}] ❌ {title}: {err}"));
+                }
+                "download_finished" => {
+                    let done = ev.get("done").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let failed = ev.get("failed").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let status = if failed == 0 { "done" } else if done > 0 { "partial" } else { "failed" };
+                    set_status(state, id, status);
+                    push_line(state, id, format!("{done} downloaded, {failed} failed"));
+                }
+                "download_error" => {
+                    let err = ev.get("error").and_then(|x| x.as_str()).unwrap_or("failed");
+                    set_status(state, id, "failed");
+                    push_line(state, id, format!("❌ {err}"));
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Run an Apple Music job: make sure the bridge is up, then hand the links to it.
+async fn run_apple_job(state: AppState, id: u64, url: String, want: engine::OutFormat) {
+    if !state.apple.python().exists() {
+        set_status(&state, id, "failed");
+        push_line(&state, id, "❌ Apple Music support is still setting up. Wait a moment and retry.".into());
+        return;
+    }
+    if let Err(e) = state.apple.ensure_running().await {
+        set_status(&state, id, "failed");
+        push_line(&state, id, format!("❌ Apple Music bridge: {e}"));
+        return;
+    }
+    // Confirm there is a signed-in Apple account before resolving.
+    match state.apple.call("status", json!({})).await {
+        Ok(st) => {
+            let authed = st.get("authed").and_then(|x| x.as_bool()).unwrap_or(false);
+            if !authed {
+                set_status(&state, id, "failed");
+                push_line(&state, id, "❌ Not signed in to Apple Music. Sign in on the Apple Music tab, then retry.".into());
+                return;
+            }
+        }
+        Err(e) => {
+            set_status(&state, id, "failed");
+            push_line(&state, id, format!("❌ Apple Music: {e}"));
+            return;
+        }
+    }
+    set_status(&state, id, "running");
+    push_line(&state, id, "→ Resolving Apple Music link…".into());
+    let want_s = match want {
+        engine::OutFormat::Wav => "wav",
+        engine::OutFormat::Aiff => "aiff",
+        engine::OutFormat::Original => "original",
+    };
+    let urls = vec![url.clone()];
+    let codecs = vec!["alac", "aac"];
+    match state
+        .apple
+        .call(
+            "download",
+            json!({ "job": id, "urls": urls, "out": state.out.display().to_string(), "want": want_s, "codecs": codecs }),
+        )
+        .await
+    {
+        Ok(_) => {}
+        Err(e) => {
+            set_status(&state, id, "failed");
+            push_line(&state, id, format!("❌ Apple Music: {e}"));
+        }
     }
 }
 
@@ -446,7 +643,16 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
         }
     }
     for part in parts {
-        if engine::parse_url(&part).is_none() {
+        let is_apple = service_of(&part) == "apple";
+        if is_apple {
+            if !valid_apple_link(&part) {
+                let id = new_job(&st, &part, &part);
+                set_status(&st, id, "failed");
+                push_line(&st, id, format!("❌ Not a valid Apple Music link: {part}"));
+                ids.push(id);
+                continue;
+            }
+        } else if engine::parse_url(&part).is_none() {
             let id = new_job(&st, &part, &part);
             set_status(&st, id, "failed");
             push_line(&st, id, format!("❌ Not a valid Spotify link: {part}"));
@@ -454,11 +660,37 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
             continue;
         }
         // Give the job a friendly title straight away when it's a simple track.
-        let id = new_job(&st, &part, &friendly_title(&part));
+        let title = if is_apple { apple_friendly_title(&part) } else { friendly_title(&part) };
+        let id = new_job(&st, &part, &title);
         let _ = st.tx.send((id, part, want));
         ids.push(id);
     }
     Json(json!({ "ids": ids }))
+}
+
+/// Quick shape check for Apple Music links/IDs before queueing.
+fn valid_apple_link(link: &str) -> bool {
+    let u = link.trim();
+    if let Some(rest) = u.strip_prefix("apple:") {
+        if rest == "libsongs" || rest.starts_with("libplaylist:") {
+            return true;
+        }
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    u.starts_with("https://music.apple.com/")
+        || u.starts_with("https://classical.music.apple.com/")
+        || u.starts_with("http://music.apple.com/")
+}
+
+fn apple_friendly_title(link: &str) -> String {
+    if let Some(rest) = link.trim().strip_prefix("apple:") {
+        return format!("Apple song {rest}");
+    }
+    let parts: Vec<&str> = link.split('/').filter(|x| !x.is_empty()).collect();
+    if let Some(i) = parts.iter().position(|p| matches!(*p, "album" | "playlist" | "song" | "artist")) {
+        return format!("{} {}", parts[i], parts.get(i + 1).copied().unwrap_or(""));
+    }
+    "Apple Music link".into()
 }
 
 fn friendly_title(link: &str) -> String {
@@ -471,8 +703,9 @@ fn friendly_title(link: &str) -> String {
     }
 }
 
-async fn api_cancel(State(_st): State<AppState>) -> Json<Value> {
+async fn api_cancel(State(st): State<AppState>) -> Json<Value> {
     engine::request_cancel();
+    st.apple.send("cancel", json!({})).await.ok();
     Json(json!({"ok": true}))
 }
 
@@ -787,6 +1020,204 @@ async fn guard(
     next.run(req).await
 }
 
+// ------------------------------------------------------------------ apple API
+
+/// Overall Apple Music state for the UI: bridge installed/running/status.
+async fn api_apple_status(State(st): State<AppState>) -> Json<Value> {
+    let info = st.apple.info();
+    let login = st.apple_login.lock().unwrap().clone();
+    let mut out = json!({
+        "venv_ready": info.venv_ready,
+        "running": info.running,
+        "setting_up": info.setting_up,
+        "setup_note": info.setup_note,
+        "authed": false,
+        "login": login,
+    });
+    if info.venv_ready {
+        // Ask the bridge; this also silently connects with a saved session.
+        if let Ok(v) = st.apple.call("status", json!({})).await {
+            out["authed"] = v.get("authed").cloned().unwrap_or(json!(false));
+            out["storefront"] = v.get("storefront").cloned().unwrap_or(Value::Null);
+            out["subscription"] = v.get("subscription").cloned().unwrap_or(json!(false));
+            out["last_error"] = v.get("last_error").cloned().unwrap_or(Value::Null);
+            if let Some(l) = v.get("login").and_then(|x| x.as_str()) {
+                if l != "done" && login.is_none() {
+                    out["login"] = json!(l);
+                }
+            }
+        }
+        if out.get("authed").and_then(|x| x.as_bool()) == Some(true) {
+            out["login"] = json!("done");
+        }
+    }
+    Json(out)
+}
+
+async fn api_apple_setup(State(st): State<AppState>) -> Json<Value> {
+    st.apple.start_setup();
+    Json(json!({"ok": true}))
+}
+
+async fn api_apple_login_start(State(st): State<AppState>) -> Json<Value> {
+    if !st.apple.python().exists() {
+        return Json(json!({"ok": false, "error": "Apple Music support is still installing"}));
+    }
+    *st.apple_login.lock().unwrap() = Some("pending".into());
+    match st.apple.call("login_start", json!({})).await {
+        Ok(_) => Json(json!({"ok": true})),
+        Err(e) => {
+            *st.apple_login.lock().unwrap() = Some(format!("error: {e}"));
+            Json(json!({"ok": false, "error": e}))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct AppleCredReq {
+    email: String,
+    password: String,
+}
+async fn api_apple_login_cred(State(st): State<AppState>, Json(req): Json<AppleCredReq>) -> Json<Value> {
+    *st.apple_login.lock().unwrap() = Some("pending".into());
+    match st.apple.call("login_cred", json!({"email": req.email, "password": req.password})).await {
+        Ok(_) => Json(json!({"ok": true})),
+        Err(e) => Json(json!({"ok": false, "error": e})),
+    }
+}
+
+#[derive(Deserialize)]
+struct AppleCodeReq {
+    code: String,
+}
+async fn api_apple_login_2fa(State(st): State<AppState>, Json(req): Json<AppleCodeReq>) -> Json<Value> {
+    *st.apple_login.lock().unwrap() = Some("pending".into());
+    match st.apple.call("login_2fa", json!({"code": req.code})).await {
+        Ok(_) => Json(json!({"ok": true})),
+        Err(e) => Json(json!({"ok": false, "error": e})),
+    }
+}
+
+async fn api_apple_logout(State(st): State<AppState>) -> Json<Value> {
+    let _ = st.apple.call("logout", json!({})).await;
+    *st.apple_login.lock().unwrap() = None;
+    Json(json!({"ok": true}))
+}
+
+async fn api_apple_search(State(st): State<AppState>, Query(req): Query<SearchReq>) -> Json<Value> {
+    if !st.apple.python().exists() {
+        return Json(json!({"ok": false, "error": "Apple Music support is still installing", "songs": [], "albums": [], "playlists": [], "artists": []}));
+    }
+    match st.apple.call("search", json!({"q": req.q})).await {
+        Ok(v) => {
+            let mut out = v;
+            if let Some(o) = out.as_object_mut() { o.insert("ok".into(), json!(true)); }
+            Json(out)
+        }
+        Err(e) => Json(json!({"ok": false, "error": e, "songs": [], "albums": [], "playlists": [], "artists": []})),
+    }
+}
+
+async fn api_apple_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) -> Json<Value> {
+    if !st.apple.python().exists() {
+        return Json(json!({"ok": false, "error": "Apple Music support is still installing"}));
+    }
+    let url = if q.url.starts_with("apple:") {
+        // Single song by catalog ID: turn it into a previewable song URL.
+        let id = q.url.trim_start_matches("apple:");
+        format!("apple:{id}")
+    } else {
+        q.url.clone()
+    };
+    match st.apple.call("preview", json!({"url": url})).await {
+        Ok(mut v) => {
+            // Annotate with already-downloaded info from local scan.
+            let out_dir = st.out.clone();
+            let have: std::collections::HashSet<String> =
+                tokio::task::spawn_blocking(move || engine::scan_files(&out_dir))
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| f.id)
+                    .filter(|id| !id.is_empty())
+                    .collect();
+            let items = v.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+            let mut downloaded = 0usize;
+            let mut items2 = Vec::new();
+            for it in items {
+                let id = it.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let d = have.contains(&id);
+                if d { downloaded += 1; }
+                let mut it = it;
+                if let Some(o) = it.as_object_mut() {
+                    o.insert("downloaded".into(), json!(d));
+                }
+                items2.push(it);
+            }
+            let total = items2.len();
+            if let Some(o) = v.as_object_mut() {
+                o.insert("items".into(), Value::Array(items2));
+                o.insert("downloaded".into(), json!(downloaded));
+                o.insert("total".into(), json!(total));
+            }
+            Json(v)
+        }
+        Err(e) => Json(json!({"ok": false, "error": e})),
+    }
+}
+
+fn v_total(v: &Value) -> usize {
+    v.get("items").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0)
+}
+
+async fn api_apple_library(State(st): State<AppState>) -> Json<Value> {
+    if !st.apple.python().exists() {
+        return Json(json!({"ok": false, "error": "Apple Music support is still installing"}));
+    }
+    match st.apple.call("library", json!({})).await {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({"ok": false, "error": e, "playlists": []})),
+    }
+}
+
+async fn api_apple_now_playing() -> Json<Value> {
+    let script = r#"tell application "System Events" to set m to (name of processes) contains "Music"
+if m then
+  tell application "Music"
+    if player state is stopped then return "STOPPED"
+    try
+      set t to current track
+      return (name of t) & "	" & (artist of t) & "	" & (album of t) & "	" & (duration of t)
+    on error
+      return "NO_TRACK"
+    end try
+  end tell
+else
+  return "NOT_RUNNING"
+end if"#;
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("osascript").arg("-e").arg(script).output()
+    })
+    .await;
+    match out {
+        Ok(Ok(o)) if o.status.success() => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s == "NOT_RUNNING" || s == "STOPPED" || s == "NO_TRACK" {
+                Json(json!({"ok": false, "error": "Nothing is playing in Music."}))
+            } else {
+                let mut parts = s.split('\t');
+                Json(json!({
+                    "ok": true,
+                    "title": parts.next().unwrap_or("").to_string(),
+                    "artist": parts.next().unwrap_or("").to_string(),
+                    "album": parts.next().unwrap_or("").to_string(),
+                }))
+            }
+        }
+        _ => Json(json!({"ok": false, "error": "Could not talk to Music."})),
+    }
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -805,6 +1236,16 @@ fn build_router(state: AppState) -> Router {
         .route("/api/cover", get(api_cover))
         .route("/api/reveal", post(api_reveal))
         .route("/api/quit", post(api_quit))
+        .route("/api/apple/status", get(api_apple_status))
+        .route("/api/apple/setup", post(api_apple_setup))
+        .route("/api/apple/login/start", post(api_apple_login_start))
+        .route("/api/apple/login/cred", post(api_apple_login_cred))
+        .route("/api/apple/login/2fa", post(api_apple_login_2fa))
+        .route("/api/apple/logout", post(api_apple_logout))
+        .route("/api/apple/search", get(api_apple_search))
+        .route("/api/apple/preview", get(api_apple_preview))
+        .route("/api/apple/library", get(api_apple_library))
+        .route("/api/apple/nowplaying", get(api_apple_now_playing))
         .layer(axum::middleware::from_fn(guard))
         .with_state(state)
 }
@@ -915,6 +1356,21 @@ async fn main() {
             }
             return;
         }
+        Cmd::SetupApple => {
+            let cfg = config_dir();
+            let _ = std::fs::create_dir_all(&cfg);
+            let script = cfg.join(apple::BRIDGE_SCRIPT);
+            let _ = std::fs::write(&script, AM_BRIDGE_SRC);
+            let apple = Arc::new(apple::Apple::new(cfg, script));
+            println!("Installing Apple Music components…");
+            match apple.setup_blocking().await {
+                Ok(()) => println!("✓ Apple Music support installed in {}", apple.venv_dir().display()),
+                Err(e) => {
+                    eprintln!("✗ {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Cmd::Serve { no_open } => {
             run_server(cli.port, out, no_open).await;
         }
@@ -992,13 +1448,26 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         });
     }
 
+    // Apple Music: make sure the bridge script exists on disk, and start
+    // installing the Python components if they are not present yet.
+    let cfg = config_dir();
+    let _ = std::fs::create_dir_all(&cfg);
+    let bridge_script = cfg.join(apple::BRIDGE_SCRIPT);
+    // Always refresh it from the binary so updates ship with the app.
+    let _ = std::fs::write(&bridge_script, AM_BRIDGE_SRC);
+    let apple = Arc::new(apple::Apple::new(cfg, bridge_script));
+    apple.start_setup();
+
     let state = AppState {
         session,
         jobs: Arc::new(Mutex::new(Vec::new())),
         out: out.clone(),
         tx,
         login_state,
+        apple: apple.clone(),
+        apple_login: Arc::new(Mutex::new(None)),
     };
+    spawn_apple_event_pump(state.clone());
     load_jobs(&state);
     tokio::spawn(worker(state.clone(), rx));
 

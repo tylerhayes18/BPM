@@ -41,6 +41,35 @@ No Spotify credentials are shipped with the app. Your sign-in lives only in
 Double-click **SpotiSnatch.app** on the Desktop. It starts a small local server
 and opens the UI at `http://127.0.0.1:7891` in your browser.
 
+A **Spotify / Apple Music** switch sits in the header. Each side is its own
+environment with its own sign-in, search, library and look.
+
+### Apple Music (new)
+
+Flip the header switch to **Apple Music**. The whole look changes to an
+Apple-style interface (SF-ish type, red accent, pill controls).
+
+- **Sign in** with your Apple Account email and password in the card on the
+  Download screen. Apple may ask for a six-digit verification code; enter it in
+  the same card. The login is stored on this Mac in
+  `~/.config/spotisnatch/apple-auth.json`.
+- **Download** works the same way: paste an Apple Music song/album/playlist/
+  artist link (or `https://music.apple.com/…`) and preview first, then download.
+  Formats are **ALAC lossless** (or hi-res ALAC when Apple offers it), falling
+  back to **AAC 256k**. Output format can be Original (`.m4a`), WAV or AIFF.
+- **Your Apple Music** lists your Apple Music library playlists and your
+  library songs, with covers; click one to preview and download.
+- **Search** the Apple Music catalog from the same search box (songs, albums,
+  playlists, artists).
+- **Now playing (Music)** pulls the track currently playing in the Apple Music
+  app.
+
+Apple support is a small bundled bridge (`scripts/am_bridge.py`) to the
+`gamdl` library, installed once into `~/.config/spotisnatch/am/venv`
+(about 70 MB). The app installs it automatically the first time the Apple
+Music side is opened, or run `spotisnatch setup-apple`. It needs `uv` or
+`python3` on the machine.
+
 - **Download** — paste a Spotify link (track, album, playlist, artist, show,
   episode) and hit Download. One link shows a preview with cover art and the
   track list first. **Now playing** grabs the track currently playing in the

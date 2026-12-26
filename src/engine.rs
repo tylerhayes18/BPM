@@ -1681,13 +1681,16 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
     let tagged = lofty::read_from_path(path).ok()?;
     let props = AudioFile::properties(&tagged);
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-    // Downloaded names carry the Spotify id in parentheses before the format tag.
+    // Downloaded names carry an id in parentheses: a 22-char Spotify id
+    // (alphanumeric) or an Apple Music catalog id (digits).
     let id = name
         .rfind('(')
         .and_then(|a| {
             let end = name[a + 1..].find(')')?;
             let cand = &name[a + 1..a + 1 + end];
-            if cand.len() == 22 && cand.chars().all(|c| c.is_ascii_alphanumeric()) {
+            let spotify = cand.len() == 22 && cand.chars().all(|c| c.is_ascii_alphanumeric());
+            let apple = !cand.is_empty() && cand.len() <= 20 && cand.chars().all(|c| c.is_ascii_digit());
+            if spotify || apple {
                 Some(cand.to_string())
             } else {
                 None
@@ -1699,7 +1702,10 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    let lossless = matches!(format.as_str(), "flac" | "wav" | "aiff" | "aif");
+    // ALAC in an .m4a reports a bit depth; AAC does not.
+    let bit_depth = props.bit_depth();
+    let lossless = matches!(format.as_str(), "flac" | "wav" | "aiff" | "aif")
+        || (format == "m4a" && bit_depth.is_some());
     let title = tag.and_then(|t| t.title().map(|s| s.to_string())).unwrap_or_else(|| name.clone());
     let artist = tag.and_then(|t| t.artist().map(|s| s.to_string())).unwrap_or_default();
     let album = tag.and_then(|t| t.album().map(|s| s.to_string())).unwrap_or_default();
@@ -1712,7 +1718,6 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
         .unwrap_or(0);
     let bitrate_kbps = props.overall_bitrate().unwrap_or(0);
     let sample_rate = props.sample_rate().unwrap_or(0);
-    let bit_depth = props.bit_depth();
     Some(LocalFile {
         name,
         id,

@@ -71,5 +71,11 @@ PLIST
   echo "✓ LaunchAgent written: $AGENT"
 fi
 
+if [[ "${1:-}" != "--no-apple" ]]; then
+  echo
+  echo "Preparing Apple Music support (one-time, ~70 MB)…"
+  "$BIN" setup-apple || echo "  (Apple Music setup will retry when the app first uses that tab)"
+fi
+
 echo
 echo "Done. Open ~/Desktop/SpotiSnatch.app (or type 'spotisnatch' in Terminal)."

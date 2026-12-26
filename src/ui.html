@@ -251,6 +251,126 @@ main{flex:1;width:100%;max-width:1280px;margin:0 auto;padding:22px 22px 120px}
 .badge.mint{color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 40%, var(--line));background:color-mix(in srgb,var(--accent2) 10%, transparent)}
 .badge.gold{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%, var(--line));background:color-mix(in srgb,var(--warn) 10%, transparent)}
 
+
+/* ================= Apple Music environment ================= */
+[data-service="apple"]{
+  --bg:#161617; --bg2:#1c1c1e; --panel:#222224; --panel2:#2c2c2e; --panel3:#3a3a3c;
+  --line:#363638; --line2:#48484a; --text:#f5f5f7; --dim:#a1a1a6; --dim2:#6e6e73;
+  --accent:#fa2d48; --accent2:#fb5c74; --accent-ink:#ffffff; --warn:#ffd60a; --bad:#ff453a;
+  --r:12px; --r2:10px;
+  --shadow:0 20px 60px -24px rgba(0,0,0,.8), 0 2px 10px rgba(0,0,0,.4);
+}
+[data-service="apple"][data-theme="light"]{
+  --bg:#fbfbfd; --bg2:#f5f5f7; --panel:#ffffff; --panel2:#f5f5f7; --panel3:#ececf0;
+  --line:#e5e5ea; --line2:#d1d1d6; --text:#1d1d1f; --dim:#6e6e73; --dim2:#86868b;
+  --accent:#fa2d48; --accent2:#fb5c74; --accent-ink:#ffffff;
+  --shadow:0 16px 44px -18px rgba(20,20,25,.22), 0 2px 8px rgba(20,20,25,.06);
+}
+[data-service="apple"] .mark{background:linear-gradient(145deg,#fb5c74,#fa233b);border-radius:11px}
+[data-service="apple"] .hero{
+  background:radial-gradient(900px 280px at 12% -40%, color-mix(in srgb,var(--accent) 20%, transparent), transparent 70%),
+    linear-gradient(180deg,var(--panel),var(--bg2));
+  border-radius:18px;
+}
+[data-service="apple"] .hero::before{display:none}
+[data-service="apple"] .btn, [data-service="apple"] .btn.primary{border-radius:999px}
+[data-service="apple"] .seg{border-radius:999px}
+[data-service="apple"] .seg button{border-radius:999px}
+[data-service="apple"] .paste{border-radius:14px;font-family:ui-sans-serif,-apple-system,sans-serif}
+[data-service="apple"] .cards{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:20px}
+[data-service="apple"] .card{padding:8px 8px 12px;border-radius:14px;gap:10px}
+[data-service="apple"] .card:hover{transform:translateY(-3px)}
+[data-service="apple"] .art{border-radius:10px;box-shadow:0 14px 34px -16px rgba(0,0,0,.55)}
+[data-service="apple"] .art .play{background:var(--accent);color:#fff}
+[data-service="apple"] .card-t{font-size:14.5px;font-weight:650;letter-spacing:-.15px}
+[data-service="apple"] .card-s{color:var(--dim);font-size:13px}
+[data-service="apple"] .badge.mint{color:#ff6961;border-color:color-mix(in srgb,#ff6961 40%,var(--line));background:color-mix(in srgb,#ff6961 10%,transparent)}
+[data-service="apple"] .pv-have{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 10%,transparent)}
+[data-service="apple"] .pv-kind{color:var(--accent)}
+[data-service="apple"] .pv-row.owned .n{color:var(--accent)}
+[data-service="apple"] .pv-dl:hover{background:var(--accent);color:#fff}
+[data-service="apple"][data-theme="light"] .card:hover{background:#fff;border-color:var(--line);box-shadow:0 6px 20px -12px rgba(20,20,25,.18)}
+[data-service="apple"] .nav button.on::after{background:var(--accent)}
+[data-service="apple"] .signin{border-radius:18px;
+  background:radial-gradient(700px 240px at 0% -40%, color-mix(in srgb,var(--accent) 16%, transparent), transparent 70%),
+    linear-gradient(180deg,var(--panel),var(--bg2));}
+[data-service="apple"] .signin .big-mark{background:linear-gradient(145deg,#fb5c74,#fa233b);border-radius:14px}
+[data-service="apple"] .signin .btn.signin-cta{border-radius:999px}
+[data-service="apple"] .job{border-radius:14px}
+[data-service="apple"] .who.on .dot{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%, transparent)}
+[data-service="apple"] .who.pending .dot{background:var(--warn)}
+[data-service="apple"][data-theme="light"] .art img{filter:saturate(1.02)}
+
+
+/* Apple Music polish */
+[data-service="apple"] body, [data-service="apple"]{ font-family:-apple-system,"SF Pro Display","SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif; }
+[data-service="apple"] .top{
+  background:color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter:blur(24px) saturate(1.8); -webkit-backdrop-filter:blur(24px) saturate(1.8);
+  border-bottom-color:color-mix(in srgb,var(--line) 60%, transparent);
+}
+[data-service="apple"] .brand b{font-size:17px;letter-spacing:-.4px;font-weight:700}
+[data-service="apple"] .nav{background:var(--panel);border-radius:999px;padding:3px}
+[data-service="apple"] .nav button{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;letter-spacing:-.1px}
+[data-service="apple"] .nav button.on{background:var(--panel3);color:var(--text)}
+[data-service="apple"] .nav button.on::after{display:none}
+[data-service="apple"] .search{border-radius:999px;height:36px;background:var(--panel);border-color:transparent}
+[data-service="apple"] .search:focus{background:var(--panel2);border-color:transparent;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 26%, transparent)}
+[data-service="apple"] .iconbtn{border-radius:999px}
+[data-service="apple"] .head h2{font-size:28px;letter-spacing:-.8px;font-weight:700}
+[data-service="apple"] .hero{
+  padding:26px 26px 22px; border-radius:22px;
+  background:
+    radial-gradient(700px 300px at 8% -30%, rgba(250,45,72,.30), transparent 65%),
+    radial-gradient(600px 260px at 100% 0%, rgba(255,105,180,.14), transparent 70%),
+    linear-gradient(180deg, var(--panel), var(--bg2));
+}
+[data-service="apple"] .hero-top .eyebrow{color:#fff;opacity:.92;font-size:12px;letter-spacing:.02em;text-transform:none;font-weight:700}
+[data-service="apple"] .hero .paste{background:rgba(0,0,0,.28);border-color:rgba(255,255,255,.10);font-size:15px;padding:15px 16px}
+[data-service="apple"][data-theme="light"] .hero .paste{background:rgba(255,255,255,.8);border-color:rgba(0,0,0,.08)}
+[data-service="apple"] .btn.primary{background:linear-gradient(180deg,#fb5c74,#fa2d48)}
+[data-service="apple"] .btn.primary:hover{filter:brightness(1.06)}
+[data-service="apple"] .seg{padding:3px;background:rgba(0,0,0,.28)}
+[data-service="apple"][data-theme="light"] .seg{background:rgba(0,0,0,.06)}
+[data-service="apple"] .seg button.on{background:#fff;color:#1d1d1f}
+[data-service="apple"] .meta-line kbd{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#fff}
+[data-service="apple"] .signin{padding:34px 24px 30px}
+[data-service="apple"] .signin h2{font-size:26px;letter-spacing:-.6px}
+[data-service="apple"] .signin p{font-size:15px;line-height:1.5}
+[data-service="apple"] .signin .big-mark{width:56px;height:56px;border-radius:16px;margin-bottom:16px}
+[data-service="apple"] .pagination,.player{border-radius:0}
+[data-service="apple"] .player{background:color-mix(in srgb, var(--panel) 78%, transparent);backdrop-filter:blur(28px) saturate(1.8);-webkit-backdrop-filter:blur(28px) saturate(1.8);border-top-color:rgba(255,255,255,.08)}
+[data-service="apple"] .player .p-ctl button.play{background:#fff;color:#111}
+[data-service="apple"] .player .p-art{border-radius:8px}
+[data-service="apple"] .pv-top{padding:22px 22px 18px}
+[data-service="apple"] .pv-title{font-size:24px;letter-spacing:-.5px}
+[data-service="apple"] .pv-kind{color:var(--accent);letter-spacing:.1em}
+[data-service="apple"] .pv-art{border-radius:14px}
+[data-service="apple"] .modal{border-radius:22px}
+[data-service="apple"] .pv-x{background:var(--panel2);border-radius:999px;width:32px;height:32px}
+[data-service="apple"] .job{background:var(--panel);border-color:var(--line)}
+[data-service="apple"] .qlist .job{border-radius:14px}
+[data-service="apple"] .toast{background:var(--panel3);border-radius:999px}
+[data-service="apple"] .footer{color:var(--dim2)}
+[data-service="apple"] .linkbtn{color:var(--accent)}
+[data-service="apple"] .empty .eic{border-radius:999px}
+[data-service="apple"] .badge{border-radius:6px}
+[data-service="apple"] .picker,.apple-pill{border-radius:999px}
+
+/* ---------- service switch ---------- */
+.svc{display:inline-flex;align-items:center;gap:0;padding:3px;border-radius:999px;border:1px solid var(--line);background:var(--panel);flex:none}
+.svc button{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:650;color:var(--dim);transition:.18s var(--ease)}
+.svc button:hover{color:var(--text)}
+.svc button.on{background:var(--panel3);color:var(--text)}
+[data-service="apple"] .svc button.on{background:var(--accent);color:#fff}
+.svc svg{width:14px;height:14px}
+.apple-form{margin-top:16px;display:flex;flex-direction:column;gap:10px;align-items:center}
+.apple-form .frow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.apple-form input{height:40px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 16px;font:inherit;min-width:220px}
+.apple-form input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%, transparent)}
+.apple-form .err{color:var(--bad);font-size:12.5px;min-height:16px}
+.apple-form .hint{color:var(--dim2);font-size:12px}
+
 /* ---------- first-run sign-in ---------- */
 .signin{
   display:none; margin:0 0 22px; padding:26px 24px; border-radius:20px;
@@ -379,15 +499,25 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
     <b>spotisnatch</b>
   </div>
+  <div class="svc" id="svcSwitch" role="tablist" aria-label="Music service">
+    <button data-svc="spotify" class="on" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.62.62 0 0 1-.86.21c-2.35-1.44-5.3-1.76-8.79-.96a.62.62 0 1 1-.28-1.21c3.82-.87 7.09-.5 9.72 1.11.3.18.39.57.21.85Zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.69-1.65-6.79-2.13-9.97-1.17a.78.78 0 1 1-.45-1.49c3.63-1.1 8.16-.56 11.24 1.33.37.23.49.72.25 1.07Zm.1-2.84C14.75 8.95 9.4 8.76 6.36 9.69a.94.94 0 1 1-.54-1.79c3.49-1.06 9.4-.86 13.11 1.34a.94.94 0 1 1-.96 1.61Z"/></svg>
+      Spotify
+    </button>
+    <button data-svc="apple" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
+      Apple Music
+    </button>
+  </div>
   <nav class="nav" aria-label="Views">
     <button data-view="download" class="on">Download</button>
     <button data-view="library">Library</button>
-    <button data-view="playlists">Your Spotify</button>
+    <button data-view="playlists" id="navPlaylists">Your Spotify</button>
     <button data-view="queue">Queue</button>
   </nav>
   <div class="searchwrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="search" class="search" type="search" placeholder="Search your files, playlists, or Spotify…" autocomplete="off" spellcheck="false">
+    <input id="search" class="search" type="search" placeholder="Search files, playlists or Spotify…" autocomplete="off" spellcheck="false">
   </div>
   <div class="top-right">
     <button id="themeBtn" class="iconbtn" title="Toggle theme" aria-label="Toggle theme">
@@ -406,6 +536,27 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       <p id="signinText">SpotiSnatch uses your own Spotify Premium account. Click below, approve in your browser, and you're set. It only takes a moment, and you only do it once.</p>
       <button id="signinCta" class="btn primary signin-cta">Sign in with Spotify</button>
       <p class="fine" id="signinFine">Your sign-in stays on this Mac in ~/.config/spotisnatch.</p>
+    </section>
+
+    <section class="signin" id="appleSignin" role="region" aria-label="Connect Apple Music">
+      <div class="big-mark"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg></div>
+      <h2 id="amTitle">Connect your Apple Music account</h2>
+      <p id="amText">SpotiSnatch uses your own Apple Music subscription. Sign in with your Apple Account email and password. Apple may ask for a verification code.</p>
+      <div class="apple-form" id="amForm">
+        <div class="frow">
+          <input id="amEmail" type="email" placeholder="Apple Account email" autocomplete="username" spellcheck="false">
+        </div>
+        <div class="frow">
+          <input id="amPass" type="password" placeholder="Password" autocomplete="current-password">
+          <button id="amSignIn" class="btn primary signin-cta">Sign in</button>
+        </div>
+        <div class="frow" id="amCodeRow" style="display:none">
+          <input id="amCode" inputmode="numeric" placeholder="6-digit verification code" autocomplete="one-time-code">
+          <button id="amCodeBtn" class="btn primary signin-cta">Verify</button>
+        </div>
+        <div class="err" id="amErr"></div>
+        <div class="hint" id="amHint">Your sign-in stays on this Mac in ~/.config/spotisnatch.</div>
+      </div>
     </section>
 
     <div class="hero">
@@ -474,7 +625,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
   <!-- SPOTIFY LIBRARY + SEARCH RESULTS (shown inside download view via search) -->
   <section class="view" id="view-playlists">
     <div class="head">
-      <div><h2>Your Spotify</h2><p>Playlists and Liked Songs — click one to preview and download</p></div>
+      <div><h2 id="plTitle">Your Spotify</h2><p id="plSub">Playlists and Liked Songs — click one to preview and download</p></div>
       <button id="libRefresh" class="btn small">Refresh</button>
     </div>
     <div id="plGrid"><div class="cards" id="plCards"></div></div>
@@ -535,9 +686,13 @@ const svg = {
 // ---------------------------------------------------------------- state
 const state = {
   view: "download",
+  service: localStorage.getItem("sf.service") === "apple" ? "apple" : "spotify",
   fmt: localStorage.getItem("sf.fmt") || "original",
   authed: false,
   login: null,
+  am: { venv_ready:false, running:false, setting_up:false, setup_note:"", authed:false, login:null },
+  amLibrary: null,
+  amLibraryLoading: false,
   files: [],
   fileFilter: "all",
   libFilter: "all",
@@ -548,6 +703,93 @@ const state = {
   rate: null,
   preview: null,
 };
+
+// ---------------------------------------------------------------- service switch
+function applyService(){
+  const apple = state.service === "apple";
+  document.documentElement.setAttribute("data-service", apple ? "apple" : "spotify");
+  $$("#svcSwitch button").forEach(b => {
+    const on = b.dataset.svc === state.service;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  // Copy that names the service follows it.
+  $("#navPlaylists").textContent = apple ? "Your Apple Music" : "Your Spotify";
+  $("#search").placeholder = apple ? "Search files or Apple Music…" : "Search files, playlists or Spotify…";
+  $("#plTitle").textContent = apple ? "Your Apple Music" : "Your Spotify";
+  $("#plSub").textContent = apple
+    ? "Your Apple Music playlists and library songs — click one to preview and download"
+    : "Playlists and Liked Songs — click one to preview and download";
+  // The paste-box hint.
+  const ta = $("#links");
+  ta.placeholder = apple
+    ? "Song, album, playlist or artist. https://music.apple.com/us/album/…"
+    : "Track, album, playlist, artist, show or episode. https://open.spotify.com/track/…";
+  const now = $("#nowBtn");
+  now.title = apple ? "Use the track playing in the Apple Music app" : "Use the track playing in the Spotify desktop app";
+  now.lastChild.textContent = apple ? " Now playing (Music)" : " Now playing";
+  // Swap which sign-in card shows.
+  state.library = null;
+  if (apple) loadAppleStatus(true);
+  renderSigninCards();
+}
+function renderSigninCards(){
+  const apple = state.service === "apple";
+  const spCard = $("#signinCard"), amCard = $("#appleSignin");
+  const am = state.am || {};
+  if (spCard) spCard.classList.toggle("on", !apple && !state.authed);
+  if (!amCard) return;
+  const show = apple && !!am.venv_ready && !am.authed;
+  amCard.classList.toggle("on", show);
+  if (!show) return;
+  const pending = am.login === "pending";
+  const need2fa = am.login === "need_2fa";
+  let err = am.login && am.login.startsWith("error:") ? am.login.replace("error:","").trim() : "";
+  if (!err && !am.authed && am.last_error) err = am.last_error;
+  const form = $("#amForm"), title = $("#amTitle"), text = $("#amText");
+  const emailWrap = $("#amEmail").parentElement;
+  const passWrap = $("#amPass").parentElement;
+  const signBtn = $("#amSignIn"), codeRow = $("#amCodeRow");
+  const showForm = !am.setting_up && am.venv_ready;
+  form.style.display = showForm ? "" : "none";
+  if (!showForm){
+    title.textContent = "Setting up Apple Music";
+    text.textContent = am.setup_note || "Installing the Apple Music components (about 70 MB). This happens once.";
+    return;
+  }
+  if (need2fa){
+    title.textContent = "Two-factor authentication";
+    text.textContent = "Apple sent a verification code to your devices. Enter it below.";
+    emailWrap.style.display = "none"; passWrap.style.display = "none"; signBtn.style.display = "none";
+    codeRow.style.display = "";
+    $("#amErr").textContent = err;
+  } else if (pending){
+    title.textContent = "Signing in…";
+    text.textContent = "Talking to Apple. If Apple asks for a verification code, it will appear here.";
+    emailWrap.style.display = ""; passWrap.style.display = ""; signBtn.style.display = "";
+    codeRow.style.display = "none";
+    $("#amErr").textContent = err;
+  } else {
+    title.textContent = "Connect your Apple Music account";
+    text.textContent = err && /subscription/i.test(err)
+      ? "That Apple Account doesn't have Apple Music. Sign in with the Apple Account that has an Apple Music subscription."
+      : "SpotiSnatch uses your own Apple Music subscription. Sign in with your Apple Account email and password. Apple may ask for a verification code.";
+    emailWrap.style.display = ""; passWrap.style.display = ""; signBtn.style.display = "";
+    codeRow.style.display = "none";
+    // When the card heading already explains the subscription problem, keep
+    // the error line short instead of repeating the whole explanation.
+    $("#amErr").textContent = /no active apple music subscription/i.test(err)
+      ? "Signed in as the wrong Apple Account, or this account needs Apple Music."
+      : err;
+  }
+}
+$$("#svcSwitch button").forEach(b => b.addEventListener("click", () => {
+  if (state.service === b.dataset.svc) return;
+  state.service = b.dataset.svc;
+  localStorage.setItem("sf.service", state.service);
+  applyService();
+  setView("download");
+}));
 
 // ---------------------------------------------------------------- theme
 (function(){
@@ -580,7 +822,10 @@ function setView(v){
   if (v === "library") refreshFiles();
   if (v === "queue") renderQueue();
   if (v === "download") refreshFiles();
-  if (v === "playlists" && !state.library) loadSpotifyLibrary();
+  if (v === "playlists"){
+    if (state.service === "apple"){ if (!state.amLibrary) loadAppleLibrary(); }
+    else if (!state.library) loadSpotifyLibrary();
+  }
 }
 $$(".nav button").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
 $("#openLib").addEventListener("click", () => setView("library"));
@@ -602,7 +847,9 @@ let pollTimer = null;
 async function poll(){
   try{
     const s = await (await fetch("/api/status")).json();
+    lastStatus = s;
     applyStatus(s);
+    if (state.service === "apple") loadAppleStatus(false);
     const j = await (await fetch("/api/jobs")).json();
     state.queue = j.jobs || [];
     state.rate = j.rate_limit || s.rate_limit || null;
@@ -619,14 +866,19 @@ function applyStatus(s){
   $("#outPath").textContent = s.out || "…";
   const who = $("#loginBtn"), txt = $("#whoText");
   who.classList.remove("on","pending");
-  if (s.authed){ who.classList.add("on"); txt.textContent = "Signed in"; who.title = "Signed in to Spotify"; }
+  if (state.service === "apple"){
+    const am = state.am || {};
+    if (am.authed){ who.classList.add("on"); txt.textContent = "Apple Music"; who.title = "Signed in to Apple Music"; }
+    else if (am.login === "need_2fa" || am.login === "pending"){ who.classList.add("pending"); txt.textContent = "Verifying…"; }
+    else { txt.textContent = "Apple Music"; who.title = "Apple Music sign-in"; }
+  } else if (s.authed){ who.classList.add("on"); txt.textContent = "Signed in"; who.title = "Signed in to Spotify"; }
   else if (s.login === "pending"){ who.classList.add("pending"); txt.textContent = "Approve in browser…"; }
   else if (s.login && s.login.startsWith("error:")){ txt.textContent = "Sign in failed — retry"; }
   else { txt.textContent = "Sign in"; }
   // First-run card: shown whenever there's no connected a Spotify account yet.
   const card = $("#signinCard");
   if (card){
-    card.classList.toggle("on", !s.authed);
+    card.classList.toggle("on", state.service !== "apple" && !s.authed);
     card.classList.toggle("waiting", s.login === "pending");
     const t = $("#signinTitle"), p = $("#signinText"), cta = $("#signinCta"), fine = $("#signinFine");
     if (s.authed){
@@ -653,6 +905,172 @@ function renderQuota(r){
 }
 setInterval(poll, 1000);
 poll();
+
+// ---------------------------------------------------------------- apple music
+let lastStatus = null;
+function refreshChip(){
+  if (!lastStatus) return;
+  const who = $("#loginBtn"), txt = $("#whoText");
+  const am = state.am || {};
+  who.classList.remove("on","pending");
+  if (am.authed){ who.classList.add("on"); txt.textContent = "Apple Music"; who.title = "Signed in to Apple Music"; }
+  else if (am.login === "need_2fa" || am.login === "pending"){ who.classList.add("pending"); txt.textContent = "Verifying…"; who.title = "Apple Music sign-in"; }
+  else { txt.textContent = "Apple Music"; who.title = "Apple Music sign-in"; }
+}
+let amStatusTimer = null;
+async function loadAppleStatus(once){
+  try{
+    const a = await (await fetch("/api/apple/status")).json();
+    state.am = a;
+    renderSigninCards();
+    if (state.service === "apple") refreshChip();
+    if (a.venv_ready && a.authed && state.service === "apple"){
+      // Signed in; the sign-in card hides and the library can load.
+    }
+    if (a.setting_up){
+      if (!amStatusTimer) amStatusTimer = setInterval(() => loadAppleStatus(false), 1500);
+    } else if (amStatusTimer){ clearInterval(amStatusTimer); amStatusTimer = null; }
+  }catch(e){}
+}
+$("#amSignIn").addEventListener("click", async () => {
+  const email = $("#amEmail").value.trim();
+  const pass = $("#amPass").value;
+  $("#amErr").textContent = "";
+  if (!email || !pass){ $("#amErr").textContent = "Enter your Apple Account email and password."; return; }
+  $("#amSignIn").disabled = true; $("#amSignIn").textContent = "Signing in…";
+  try{
+    const r = await (await fetch("/api/apple/login/cred", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email, password: pass})})).json();
+    if (!r.ok){ $("#amErr").textContent = r.error || "Sign-in failed"; }
+    else {
+      await fetch("/api/apple/login/start", {method:"POST"});
+      $("#amPass").value = "";
+      toast("Signing in to Apple Music…");
+    }
+  }catch(e){ $("#amErr").textContent = "Sign-in failed: " + e.message; }
+  finally { $("#amSignIn").disabled = false; $("#amSignIn").textContent = "Sign in"; }
+  loadAppleStatus(false);
+});
+$("#amCodeBtn").addEventListener("click", async () => {
+  const code = $("#amCode").value.trim();
+  $("#amErr").textContent = "";
+  if (!code){ $("#amErr").textContent = "Enter the verification code."; return; }
+  $("#amCodeBtn").disabled = true; $("#amCodeBtn").textContent = "Verifying…";
+  try{
+    const r = await (await fetch("/api/apple/login/2fa", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({code})})).json();
+    if (!r.ok){ $("#amErr").textContent = r.error || "Verification failed"; }
+    else { $("#amCode").value = ""; toast("Code sent"); }
+  }catch(e){ $("#amErr").textContent = "Verification failed: " + e.message; }
+  finally { $("#amCodeBtn").disabled = false; $("#amCodeBtn").textContent = "Verify"; }
+  loadAppleStatus(false);
+});
+
+async function showApplePreview(link){
+  const box = $("#preview");
+  box.innerHTML = `<div class="pv-top"><div class="pv-art skel"></div><div class="pv-info"><div class="skel" style="width:30%;height:12px;margin-bottom:10px"></div><div class="skel" style="width:70%;height:22px;margin-bottom:10px"></div><div class="skel" style="width:40%;height:12px"></div></div></div>`;
+  openPreview();
+  try{
+    const d = await (await fetch("/api/apple/preview?url=" + encodeURIComponent(link))).json();
+    if (!d.ok){
+      box.innerHTML = `<div class="pv-top"><div class="pv-art ph">${svg.alert}</div><div class="pv-info"><div class="pv-kind">Couldn't read that link</div><div class="pv-title">${esc(d.error || "Try pasting it again")}</div><div class="pv-actions"><button class="btn ghost" id="pvClose">Close</button></div></div></div>`;
+      $("#pvClose").addEventListener("click", closePreview);
+      return;
+    }
+    state.preview = d;
+    const kindLabel = {song:"Song", album:"Album", playlist:"Playlist", artist:"Artist"}[d.kind] || d.kind;
+    const items = d.items || [];
+    const total = d.total ?? items.length;
+    const have = d.downloaded ?? 0;
+    const missing = total - have;
+    const dur = items.reduce((a,x)=>a+(x.duration_ms||0),0);
+    const coverHtml = d.cover && /^https?:/.test(d.cover) ? `<img class="pv-art" src="${esc(d.cover)}" alt="">` : `<div class="pv-art ph">${iconFor(d.kind)}</div>`;
+    const shown = items.slice(0, 100);
+    const rows = shown.map((it, i) => `
+      <div class="pv-row ${it.downloaded ? "owned" : ""}" data-uri="${esc(it.uri)}">
+        <span class="n">${it.downloaded ? "✓" : i+1}</span>
+        <div class="t"><b>${esc(it.title)}</b><span>${esc(it.artist)}${it.album && d.kind !== "song" ? " · " + esc(it.album) : ""}</span></div>
+        ${it.downloaded ? `<span class="pv-have">Have it</span>` : ""}
+        <span class="d">${fmtTime(it.duration_ms)}</span>
+        <button class="pv-dl" data-uri="${esc(it.uri)}" title="${it.downloaded ? "Download again" : "Download this track"}" aria-label="Download ${esc(it.title)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg>
+        </button>
+      </div>`).join("");
+    const more = total > shown.length ? `<div class="pv-more">Showing ${shown.length} of ${total} tracks</div>` : "";
+    const dlLabel = missing > 0
+      ? `Download ${missing} track${missing===1?"":"s"}${have ? ` <span style="opacity:.7">(${have} already in library)</span>` : ""}`
+      : `All ${total} already downloaded`;
+    const dlBtn = total > 0
+      ? `<button class="btn primary" id="pvDl" ${missing===0 ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>${dlLabel}</button>`
+      : "";
+    box.innerHTML = `
+      <div class="pv-top">
+        ${coverHtml}
+        <div class="pv-info">
+          <div class="pv-kind">${esc(kindLabel)}${have ? ` · ${have}/${total} downloaded` : ""}</div>
+          <div class="pv-title">${esc(d.title)}</div>
+          <div class="pv-sub">${total} track${total===1?"":"s"} · ${fmtTime(dur)}${have ? ` · <span style="color:var(--accent)">${have} already in your library</span>` : ""}</div>
+          <div class="pv-actions">${dlBtn}</div>
+        </div>
+        <button class="pv-x" id="pvClose" aria-label="Close preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      ${rows ? `<div class="pv-list">${rows}</div>` : ""}${more}`;
+    const pvImg = box.querySelector("img.pv-art");
+    if (pvImg) pvImg.addEventListener("error", () => { const ph = document.createElement("div"); ph.className = "pv-art ph"; ph.innerHTML = iconFor(d.kind); pvImg.replaceWith(ph); });
+    $("#pvClose").addEventListener("click", closePreview);
+    const dl = $("#pvDl");
+    if (dl) dl.addEventListener("click", () => {
+      const todo = items.filter(x => !x.downloaded).map(x => x.uri);
+      if (todo.length) enqueue(todo.join("\n"));
+      closePreview();
+    });
+    box.querySelectorAll(".pv-dl").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const uri = btn.dataset.uri;
+        btn.classList.add("busy"); btn.disabled = true;
+        await enqueue(uri, true);
+        btn.classList.remove("busy"); btn.disabled = false;
+        const row = btn.closest(".pv-row");
+        if (row){ row.classList.add("owned"); const n = row.querySelector(".n"); if (n) n.textContent = "✓"; }
+      });
+    });
+  }catch(e){
+    box.innerHTML = `<div class="pv-top"><div class="pv-art ph">${svg.alert}</div><div class="pv-info"><div class="pv-kind">Couldn't read that link</div><div class="pv-title">${esc(e.message)}</div><div class="pv-actions"><button class="btn ghost" id="pvClose">Close</button></div></div></div>`;
+    $("#pvClose").addEventListener("click", closePreview);
+  }
+}
+
+async function loadAppleLibrary(force=false){
+  if (state.amLibraryLoading) return;
+  state.amLibraryLoading = true;
+  const grid = $("#plCards");
+  if (!state.amLibrary){
+    grid.innerHTML = Array.from({length: 8}).map(() => `<div class="card"><div class="art skel"></div><div class="skel" style="height:12px;width:80%"></div><div class="skel" style="height:10px;width:50%"></div></div>`).join("");
+  }
+  try{
+    const d = await (await fetch("/api/apple/library")).json();
+    if (!d.ok){
+      const notSigned = /not signed in/i.test(d.error || "");
+      grid.innerHTML = notSigned
+        ? `<div class="empty" style="grid-column:1/-1"><div class="eic">${svg.note}</div><b>Sign in to see your Apple Music library</b>Your playlists and library songs appear here after you connect your Apple Account.<div style="margin-top:14px"><button class="btn primary" onclick="setView('download')">Go to sign in</button></div></div>`
+        : `<div class="empty" style="grid-column:1/-1"><b>Couldn't load your Apple Music library</b>${esc((d.error||"").replace(/^RuntimeError:\s*/,""))}</div>`;
+      return;
+    }
+    state.amLibrary = d.playlists || [];
+    grid.innerHTML = "";
+    for (const it of state.amLibrary){
+      const el = document.createElement("button");
+      el.className = "card";
+      el.innerHTML = `
+        <span class="art">
+          ${it.cover ? `<img loading="lazy" src="${esc(it.cover)}" alt="">` : `<span class="ph">${it.kind === "songs" ? svg.heart : svg.note}</span>`}
+        </span>
+        <div><div class="card-t">${esc(it.title)}</div><div class="card-s">${esc(it.artist || "")}</div></div>`;
+      el.addEventListener("click", () => showApplePreview(it.uri));
+      grid.appendChild(el);
+    }
+  }catch(e){ grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>Couldn't load your Apple Music library</b>${esc(e.message)}</div>`; }
+  finally { state.amLibraryLoading = false; }
+}
 
 // ---------------------------------------------------------------- files
 async function refreshFiles(){
@@ -796,7 +1214,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#preview").hidden) closePreview();
 });
 
+function isAppleLink(link){
+  const u = (link || "").trim();
+  return u.startsWith("apple:") || u.includes("music.apple.com");
+}
 async function previewLink(link){
+  if (isAppleLink(link)) return showApplePreview(link);
   const box = $("#preview");
   box.innerHTML = `<div class="pv-top"><div class="pv-art skel"></div><div class="pv-info"><div class="skel" style="width:30%;height:12px;margin-bottom:10px"></div><div class="skel" style="width:70%;height:22px;margin-bottom:10px"></div><div class="skel" style="width:40%;height:12px"></div></div></div>`;
   openPreview();
@@ -901,6 +1324,18 @@ $("#links").addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter"){ e.preventDefault(); $("#go").click(); }
 });
 $("#nowBtn").addEventListener("click", async () => {
+  if (state.service === "apple"){
+    const d = await (await fetch("/api/apple/nowplaying")).json();
+    if (d.ok){
+      // Apple's Music app doesn't expose a store link, so look the track up by name.
+      const q = [d.artist, d.title].filter(Boolean).join(" ");
+      const r = await (await fetch("/api/apple/search?q=" + encodeURIComponent(q))).json();
+      const hit = (r.songs || [])[0];
+      if (hit) showApplePreview("apple:" + hit.id);
+      else toast("Couldn't match the track on Apple Music", true);
+    } else toast(d.error || "Couldn't read Music", true);
+    return;
+  }
   const d = await (await fetch("/api/nowplaying")).json();
   if (d.ok){ previewLink(d.url); toast(`Now playing: ${d.artist} — ${d.title}`); }
   else toast(d.error || "Couldn't read Spotify", true);
@@ -912,6 +1347,23 @@ async function startSignIn(){
 }
 $("#signinCta").addEventListener("click", startSignIn);
 $("#loginBtn").addEventListener("click", async () => {
+  if (state.service === "apple"){
+    // Apple: scroll to the sign-in card, or offer to sign in again with
+    // another account if a broken session is saved.
+    const am = state.am || {};
+    if (!am.authed){
+      setView("download");
+      if (am.last_error){
+        // Signed into Apple with an account that has no Apple Music: re-show the form.
+        await fetch("/api/apple/logout", {method:"POST"});
+        loadAppleStatus(false);
+        toast("Signed out — enter your Apple Account details to try another account");
+      } else {
+        setTimeout(() => { const e = $("#amEmail"); if (e) e.focus(); }, 250);
+      }
+    }
+    return;
+  }
   if (state.authed) return;
   await fetch("/api/login", {method:"POST"});
   toast("Finish signing in in your browser");
@@ -973,15 +1425,28 @@ async function doSearch(q){
   // 1) local file results first (instant)
   const local = state.files.filter(f => (f.title+" "+f.artist+" "+f.album).toLowerCase().includes(q.toLowerCase()));
   showSearchResults(q, local);
-  // 2) spotify results (async)
-  if (state.authed){
+  // 2) catalog results (async) from whichever service is active
+  if (state.service === "apple"){
+    try{
+      const d = await (await fetch("/api/apple/search?q=" + encodeURIComponent(q))).json();
+      if (d.ok && $("#search").value.trim() === q){
+        const rows = [
+          ...(d.songs || []).map(it => ({uri: it.uri, title: it.title, artist: it.artist, album: it.album, duration_ms: it.duration_ms, kind: "song"})),
+          ...(d.albums || []).map(it => ({uri: it.uri, title: it.title, artist: it.artist + " · Album", duration_ms: null, kind: "album"})),
+          ...(d.playlists || []).map(it => ({uri: it.uri, title: it.title, artist: it.artist + " · Playlist", duration_ms: null, kind: "playlist"})),
+          ...(d.artists || []).map(it => ({uri: it.uri, title: it.title, artist: "Artist", duration_ms: null, kind: "artist"})),
+        ];
+        showSearchResults(q, local, rows, "Apple Music");
+      }
+    }catch(e){}
+  } else if (state.authed){
     try{
       const d = await (await fetch("/api/search?q=" + encodeURIComponent(q))).json();
-      if (d.ok && $("#search").value.trim() === q) showSearchResults(q, local, d.items || []);
+      if (d.ok && $("#search").value.trim() === q) showSearchResults(q, local, d.items || [], "Spotify");
     }catch(e){}
   }
 }
-function showSearchResults(q, local, remote){
+function showSearchResults(q, local, remote, source="Spotify"){
   state.view = "search";
   $$(".nav button").forEach(b => b.classList.remove("on"));
   let wrap = $("#searchView");
@@ -995,11 +1460,11 @@ function showSearchResults(q, local, remote){
   wrap.classList.add("on");
   const localHtml = local.length ? `<div class="head"><div><h2>In your library</h2><p>${local.length} match${local.length===1?"":"es"} for “${esc(q)}”</p></div></div><div class="cards" id="srLocal"></div>` : "";
   const remoteHtml = `
-    <div class="head" style="margin-top:${local.length?26:0}px"><div><h2>On Spotify</h2><p>Click a track to preview and download</p></div></div>
-    <div id="srRemote" class="qlist">${remote === undefined ? `<div class="job"><div class="jt"><b>Searching Spotify…</b></div></div>` : remote.length ? remote.map(it => `
+    <div class="head" style="margin-top:${local.length?26:0}px"><div><h2>On ${esc(source)}</h2><p>Click a track to preview and download</p></div></div>
+    <div id="srRemote" class="qlist">${remote === undefined ? `<div class="job"><div class="jt"><b>Searching ${esc(source)}…</b></div></div>` : remote.length ? remote.map(it => `
       <button class="job" style="text-align:left;cursor:pointer" data-uri="${esc(it.uri)}">
         <div class="jt"><b>${esc(it.title)}</b><span>${esc(it.artist)}${it.album?` · ${esc(it.album)}`:""}</span></div>
-        <div class="jr"><span class="pill">${fmtTime(it.duration_ms)}</span></div>
+        <div class="jr"><span class="pill">${it.duration_ms ? fmtTime(it.duration_ms) : esc(it.kind || "")}</span></div>
       </button>`).join("") : `<div class="empty"><b>No tracks found</b>Try a different spelling.</div>`}</div>`;
   wrap.innerHTML = localHtml + remoteHtml;
   if (local.length){
@@ -1036,9 +1501,13 @@ async function loadSpotifyLibrary(force=false){
   }catch(e){ grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>Couldn't load your Spotify library</b>${esc(e.message)}</div>`; }
   finally { state.libraryLoading = false; }
 }
-$("#libRefresh").addEventListener("click", () => { state.library = null; loadSpotifyLibrary(true); });
+$("#libRefresh").addEventListener("click", () => {
+  if (state.service === "apple"){ state.amLibrary = null; loadAppleLibrary(true); }
+  else { state.library = null; loadSpotifyLibrary(true); }
+});
 
 // initial data
+applyService();
 refreshFiles();
 </script>
 </body>
