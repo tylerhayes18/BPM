@@ -1148,12 +1148,7 @@ async fn fetch_to_file(
     Ok(total)
 }
 
-fn write_tags(path: &Path, meta: &Meta, cover: Option<(Vec<u8>, MimeType)>) {
-    let tag_type = if meta.ext == "mp3" {
-        TagType::Id3v2
-    } else {
-        TagType::VorbisComments
-    };
+fn build_tag(tag_type: TagType, meta: &Meta, cover: Option<(Vec<u8>, MimeType)>) -> Tag {
     let mut tag = Tag::new(tag_type);
     let put = |tag: &mut Tag, k: ItemKey, v: &str| {
         if !v.is_empty() {
@@ -1188,6 +1183,16 @@ fn write_tags(path: &Path, meta: &Meta, cover: Option<(Vec<u8>, MimeType)>) {
             .build();
         tag.push_picture(pic);
     }
+    tag
+}
+
+fn write_tags(path: &Path, meta: &Meta, cover: Option<(Vec<u8>, MimeType)>) {
+    let tag_type = if meta.ext == "mp3" {
+        TagType::Id3v2
+    } else {
+        TagType::VorbisComments
+    };
+    let tag = build_tag(tag_type, meta, cover);
     if let Err(e) = tag.save_to_path(path, WriteOptions::default()) {
         log::warn!("tagging failed for {}: {e}", path.display());
     }
@@ -1359,12 +1364,13 @@ async fn download_uri(
                     Some(u) => fetch_cover(session, u).await,
                     None => None,
                 };
+                let cover_for_conv = cover.clone();
                 write_tags(&path, &meta, cover);
                 let final_path = if want == OutFormat::Original {
                     path.clone()
                 } else {
                     let is_24 = matches!(format, AudioFileFormat::FLAC_FLAC_24BIT);
-                    convert_output(&path, &meta, want, is_24).await?
+                    convert_output(&path, &meta, want, is_24, cover_for_conv).await?
                 };
                 let final_bytes = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(bytes);
                 return Ok(format!(
@@ -1425,6 +1431,7 @@ pub enum OutFormat {
     Original,
     Wav,
     Aiff,
+    Flac,
 }
 
 impl OutFormat {
@@ -1432,57 +1439,85 @@ impl OutFormat {
         match s.trim().to_ascii_lowercase().as_str() {
             "wav" => OutFormat::Wav,
             "aiff" | "aif" => OutFormat::Aiff,
+            "flac" => OutFormat::Flac,
             _ => OutFormat::Original,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OutFormat::Original => "original",
+            OutFormat::Wav => "wav",
+            OutFormat::Aiff => "aiff",
+            OutFormat::Flac => "flac",
         }
     }
 }
 
 /// Convert a finished file to WAV or AIFF with ffmpeg (keeping tags/cover),
 /// then delete the intermediate. Returns the path of the kept file.
-async fn convert_output(src: &Path, meta: &Meta, want: OutFormat, is_24bit: bool) -> Result<std::path::PathBuf, String> {
+async fn convert_output(
+    src: &Path,
+    meta: &Meta,
+    want: OutFormat,
+    is_24bit: bool,
+    cover: Option<(Vec<u8>, MimeType)>,
+) -> Result<std::path::PathBuf, String> {
+    // WAV/AIFF are uncompressed PCM; FLAC is lossless compression. All three
+    // keep the tag metadata; the cover is re-attached below only where the
+    // container supports it (FLAC Vorbis comments, AIFF ID3v2).
+    // Note: WAV's muxer rejects video streams, so never map the cover into it.
+    // No leading dot: Path::with_extension adds the dot itself.
     let (ext, codec, extra): (&str, &str, &[&str]) = match want {
         OutFormat::Original => return Ok(src.to_path_buf()),
-        OutFormat::Wav => (".wav", if is_24bit { "pcm_s24le" } else { "pcm_s16le" }, &[]),
+        OutFormat::Wav => ("wav", if is_24bit { "pcm_s24le" } else { "pcm_s16le" }, &[]),
         OutFormat::Aiff => (
-            ".aiff",
+            "aiff",
             if is_24bit { "pcm_s24be" } else { "pcm_s16be" },
             &["-f", "aiff"],
         ),
+        OutFormat::Flac => ("flac", "flac", &[]),
     };
+    // Already in the wanted container (e.g. Spotify served lossless FLAC and
+    // the user wants FLAC): nothing to convert, keep the tagged file as is.
+    if src.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(ext)) == Some(true) {
+        return Ok(src.to_path_buf());
+    }
     let stem = src.with_extension(ext);
     let mut cmd = tokio::process::Command::new("ffmpeg");
     cmd.arg("-v").arg("error").arg("-y")
         .arg("-i").arg(src)
-        .arg("-map").arg("0:a")
-        .arg("-map").arg("0:v?")
-        .arg("-c:a").arg(codec)
+        .arg("-map").arg("0:a");
+    if want != OutFormat::Wav {
+        // Cover art as an attached picture (WAV cannot carry it).
+        cmd.arg("-map").arg("0:v?").arg("-c:v").arg("copy").arg("-disposition:v:0").arg("attached_pic");
+    }
+    cmd.arg("-c:a").arg(codec)
         .args(extra)
+        .arg("-map_metadata").arg("0")
         .arg(&stem);
     let out = cmd.output().await.map_err(|e| format!("ffmpeg: {e}"))?;
     if !out.status.success() {
-        return Err(format!("ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        // Retry without cover stream mapping if the attached-picture flags failed.
+        let mut cmd = tokio::process::Command::new("ffmpeg");
+        cmd.arg("-v").arg("error").arg("-y")
+            .arg("-i").arg(src)
+            .args(["-map", "0:a", "-c:a", codec])
+            .args(extra)
+            .arg("-map_metadata").arg("0")
+            .arg(&stem);
+        let out = cmd.output().await.map_err(|e| format!("ffmpeg: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
     }
-    // If ffmpeg dropped tags (it usually keeps vorbis comments), write ours on top.
-    if meta.ext == "ogg" || meta.ext == "flac" {
-        let mut t = Tag::new(if ext == ".wav" { TagType::RiffInfo } else { TagType::Id3v2 });
-        let put = |t: &mut Tag, k: ItemKey, v: &str| {
-            if !v.is_empty() {
-                t.insert_text(k, v.to_string());
-            }
-        };
-        put(&mut t, ItemKey::TrackTitle, &meta.title);
-        put(&mut t, ItemKey::TrackArtist, &meta.artists);
-        put(&mut t, ItemKey::AlbumTitle, &meta.album);
-        put(&mut t, ItemKey::AlbumArtist, &meta.album_artist);
-        if let Some(n) = meta.track_no {
-            if n > 0 {
-                put(&mut t, ItemKey::TrackNumber, &n.to_string());
-            }
+    // WAV and AIFF from ffmpeg lose the cover art; lofty writes an ID3v2
+    // chunk (tags + APIC) that macOS, iTunes/Music, and browsers all read.
+    // FLAC already carries Vorbis comments + picture from -map_metadata 0.
+    if matches!(want, OutFormat::Wav | OutFormat::Aiff) {
+        let tag = build_tag(TagType::Id3v2, meta, cover);
+        if let Err(e) = tag.save_to_path(&stem, WriteOptions::default()) {
+            log::warn!("tagging converted {} failed: {e}", stem.display());
         }
-        if let Some(y) = &meta.year {
-            put(&mut t, ItemKey::Year, y);
-        }
-        let _ = t.save_to_path(&stem, WriteOptions::default());
     }
     let _ = std::fs::remove_file(src);
     Ok(stem)
@@ -1832,4 +1867,145 @@ async fn playlist_cover(session: &Session, id: &str) -> Option<String> {
     let url = format!("https://open.spotify.com/playlist/{id}");
     let v = oembed(session, &url).await?;
     v.get("thumbnail_url").and_then(|x| x.as_str()).map(|s| s.to_string())
+}
+
+/// True when the file is an MP4/M4A carrying ALAC (Apple lossless) audio —
+/// which browser audio elements cannot decode, so the player needs a WAV copy.
+pub fn is_alac(path: &Path) -> bool {
+    use lofty::config::ParseOptions;
+    use lofty::file::AudioFile;
+    use lofty::mp4::{Mp4Codec, Mp4File};
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    match Mp4File::read_from(&mut f, ParseOptions::new()) {
+        Ok(m) => matches!(AudioFile::properties(&m).codec(), Some(Mp4Codec::ALAC)),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod convert_tests {
+    use super::*;
+
+    #[test]
+    fn wav_and_aiff_conversion_keep_tags_and_cover() {
+        // Needs ffmpeg to build the inputs; skip quietly on machines without it.
+        let Ok(ff) = which_ffmpeg() else { return };
+        let dir = std::env::temp_dir().join(format!("spotisnatch-convtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A real PNG cover made by ffmpeg (a tiny solid-colour frame).
+        let cover_path = dir.join("cover.png");
+        let cover_ok = std::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x1ed760:s=64x64:d=0.04"])
+            .args(["-frames:v", "1"])
+            .arg(&cover_path)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !cover_ok || !cover_path.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let png = std::fs::read(&cover_path).unwrap();
+        // 1 second of a 440 Hz tone as FLAC, carrying that PNG cover.
+        let src = dir.join("tone.flac");
+        let ok = std::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1"])
+            .args(["-i"]).arg(&cover_path)
+            .args(["-map", "0:a", "-map", "1:v", "-c:a", "flac", "-c:v", "png", "-disposition:v:0", "attached_pic"])
+            .args(["-metadata", "title=Tone", "-metadata", "artist=Tester", "-metadata", "album=Test LP"])
+            .arg(&src)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let meta = Meta {
+            title: "Tone".into(),
+            artists: "Tester".into(),
+            album: "Test LP".into(),
+            album_artist: "Tester".into(),
+            year: Some("2026".into()),
+            ext: "flac".into(),
+            id: "test".into(),
+            ..Default::default()
+        };
+        let cover = Some((png.clone(), MimeType::Png));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for want in [OutFormat::Wav, OutFormat::Flac, OutFormat::Aiff] {
+            let copy = dir.join(format!("src-{}.flac", want.as_str()));
+            std::fs::copy(&src, &copy).unwrap();
+            let out = rt.block_on(convert_output(&copy, &meta, want, false, cover.clone())).unwrap();
+            assert_eq!(out, copy.with_extension(match want {
+                OutFormat::Wav => "wav",
+                OutFormat::Aiff => "aiff",
+                OutFormat::Flac => "flac",
+                OutFormat::Original => unreachable!(),
+            }));
+            let d = describe_file(&out).expect("scanned");
+            assert_eq!(d.title, "Tone", "title in {:?}", want);
+            assert_eq!(d.artist, "Tester", "artist in {:?}", want);
+            assert!(d.has_cover, "cover missing in {:?}", want);
+            assert!(d.lossless, "not lossless in {:?}", want);
+            if want != OutFormat::Flac {
+                // FLAC -> FLAC returns the source itself, so only the
+                // converted formats should have removed the original.
+                assert!(!copy.exists(), "source left behind for {:?}", want);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ogg_source_converts_to_wav_flac_aiff_without_loss() {
+        // Spotify's typical stream is Ogg Vorbis; converting it must decode
+        // the exact same PCM into each container (no re-encode, no fade).
+        let Ok(ff) = which_ffmpeg() else { return };
+        let dir = std::env::temp_dir().join(format!("spotisnatch-oggtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.ogg");
+        // The built-in "vorbis" encoder (experimental) is always present;
+        // libvorbis is not in every ffmpeg build.
+        let ok = std::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=1"])
+            .args(["-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "4", "-f", "ogg"])
+            .arg(&src)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok || !src.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let meta = Meta { title: "Tone".into(), artists: "Tester".into(), ext: "ogg".into(), ..Default::default() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let pcm_md5 = |p: &std::path::Path| -> String {
+            let out = std::process::Command::new(&ff).args(["-v", "error", "-i"]).arg(p)
+                .args(["-map", "0:a", "-f", "md5", "-"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let want_md5 = pcm_md5(&src);
+        for want in [OutFormat::Wav, OutFormat::Flac, OutFormat::Aiff] {
+            let copy = dir.join(format!("c-{}.ogg", want.as_str()));
+            std::fs::copy(&src, &copy).unwrap();
+            let out = rt.block_on(convert_output(&copy, &meta, want, false, None)).unwrap();
+            assert_eq!(pcm_md5(&out), want_md5, "decoded PCM changed for {:?}", want);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn which_ffmpeg() -> Result<std::path::PathBuf, ()> {
+        for p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
+            let p = std::path::PathBuf::from(p);
+            if p.exists() {
+                return Ok(p);
+            }
+        }
+        Err(())
+    }
 }

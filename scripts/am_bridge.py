@@ -425,9 +425,11 @@ class Bridge:
 
     # ------------------------------------------------------------ download ----
 
-    async def download(self, req_id: Any, urls: list[str], out_dir: str, want: str, codec_priority: list[str]) -> None:
+    async def download(self, req_id: Any, urls: list[str], out_dir: str, want: str, codec_priority: list[str], keep_original: bool | None = None) -> None:
         """Resolve each URL and download every song, streaming progress events."""
         self.cancelled = False
+        if keep_original is not None:
+            self.keep_original = bool(keep_original)
         try:
             api = await self._needs_account()
             drm = Drm.from_account(api, drm_fallback="auto", disable_kotone=False)
@@ -494,6 +496,17 @@ class Bridge:
                               "title": title, "artist": artist})
                         dest = Path(out_dir) / self._filename(artist, title, cat_id)
                         dest.parent.mkdir(parents=True, exist_ok=True)
+                        # Already have it in the requested container? Skip the
+                        # whole download instead of re-fetching and converting.
+                        if want in ("wav", "flac", "aiff"):
+                            final = dest.with_suffix("." + want)
+                            if final.exists() and final.stat().st_size > 1024:
+                                done += 1
+                                emit({"event": "download_done_item", "id": req_id, "index": i + 1, "total": len(songs),
+                                      "title": title, "artist": artist, "path": str(final),
+                                      "status": "skipped", "codec": None, "format": want,
+                                      "bytes": final.stat().st_size})
+                                continue
                         result = await downloader.download(
                             song,
                             output=dest,
@@ -506,12 +519,12 @@ class Bridge:
                         done += 1
                         path = Path(result.path)
                         codec = getattr(result.codec, "value", str(result.codec)) if result.codec else None
-                        if want in ("wav", "aiff") and path.suffix.lower() in (".m4a", ".mp3"):
-                            path = await self._convert(path, want, codec)
-                        emit({"event": "download_done_item", "id": req_id, "index": i + 1,
+                        if want in ("wav", "flac", "aiff") and path.suffix.lower() == ".m4a":
+                            path = await self._convert(path, want, codec, Path(out_dir))
+                        emit({"event": "download_done_item", "id": req_id, "index": i + 1, "total": len(songs),
                               "title": title, "artist": artist, "path": str(path),
                               "status": getattr(result.status, "value", str(result.status)),
-                              "codec": codec,
+                              "codec": codec, "format": path.suffix.lower().lstrip("."),
                               "bytes": path.stat().st_size if path.exists() else 0})
                     except Exception as e:  # noqa: BLE001
                         failed += 1
@@ -524,6 +537,7 @@ class Bridge:
             emit({"event": "download_error", "id": req_id, "error": f"{type(e).__name__}: {str(e)[:300]}"})
 
     cancelled: bool = False
+    keep_original: bool = False
 
     @staticmethod
     def _sanitize(name: str, max_len: int = 120) -> str:
@@ -537,29 +551,128 @@ class Bridge:
         t = self._sanitize(clean_title(title)) or "Untitled"
         return f"{a} - {t} ({song_id}).m4a"
 
-    async def _convert(self, src: Path, want: str, codec: str | None) -> Path:
-        """Uncompressed WAV/AIFF of a finished download (keeps the PCM bits)."""
-        ext = ".wav" if want == "wav" else ".aiff"
-        dst = src.with_suffix(ext)
-        bit24 = bool(codec and "hires" in str(codec)) or (codec == "alac" and False)
-        if want == "wav":
-            codec_name = "pcm_s24le" if bit24 else "pcm_s16le"
-            args = ["-c:a", codec_name]
+    async def _convert(self, src: Path, want: str, codec: str | None, out_dir: Path) -> Path:
+        """Make a playable lossless copy of a finished download.
+
+        The browser's audio element cannot decode ALAC (.m4a), so Apple's
+        lossless downloads are rewritten as uncompressed WAV (or FLAC / AIFF)
+        with the same PCM samples — no quality loss. Tags and cover art move
+        across: WAV gets an ID3v2 chunk (tags + cover), FLAC keeps Vorbis
+        comments, AIFF gets ID3v2.
+        """
+        src = Path(src)
+        target = {"wav": ".wav", "flac": ".flac", "aiff": ".aiff"}[want]
+        dst = src.with_suffix(target)
+        # Bit depth straight from the decoded stream, so a 24-bit ALAC master is
+        # never squeezed into 16-bit PCM. FLAC encodes at the source's own depth.
+        bit_24 = await self._source_is_24bit(src) or bool(codec and ("24" in str(codec) or "hires" in str(codec)))
+        if want == "flac":
+            args = ["-c:a", "flac"]
+        elif want == "wav":
+            args = ["-c:a", "pcm_s24le" if bit_24 else "pcm_s16le"]
         else:
-            codec_name = "pcm_s24be" if bit24 else "pcm_s16be"
-            args = ["-c:a", codec_name, "-f", "aiff"]
+            args = ["-c:a", "pcm_s24be" if bit_24 else "pcm_s16be", "-f", "aiff"]
+        # FLAC carries the cover as an attached picture stream; WAV's muxer
+        # rejects video streams, so those two get ID3v2 tags+cover after.
+        cover_args = (
+            ["-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+            if want == "flac" else []
+        )
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a", "-map", "0:v?", *args, str(dst),
+            "ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a", *cover_args, *args,
+            "-map_metadata", "0", str(dst),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
         _, err = await proc.communicate()
         if proc.returncode != 0 or not dst.exists():
             raise RuntimeError(f"ffmpeg convert failed: {err.decode('utf-8','replace')[:200]}")
-        try:
-            src.unlink()
-        except OSError:
-            pass
+        # WAV and AIFF from ffmpeg lose cover art; re-attach tags+cover via ID3v2.
+        if want in ("wav", "aiff"):
+            try:
+                self._tag_container(src, dst)
+            except Exception as e:  # noqa: BLE001
+                log(f"tagging converted {dst.name} failed: {e}")
+        if not self.keep_original:
+            try:
+                src.unlink()
+            except OSError:
+                pass
         return dst
+
+    @staticmethod
+    async def _source_is_24bit(src: Path) -> bool:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "ffprobe", "-v", "error", "-select_streams", "a:0",
+                "-show_entries", "stream=sample_fmt,bits_per_raw_sample,bits_per_sample",
+                "-of", "default=nw=1:nk=1", str(src),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            )
+            out, _ = await proc.communicate()
+        except OSError:
+            return False
+        values = out.decode("utf-8", "replace").split()
+        for v in values:
+            if v in ("s32", "s32p", "s64", "s64p"):
+                return True
+            if v.isdigit() and int(v) > 16:
+                return True
+        return False
+
+    @staticmethod
+    def _tag_container(src: Path, dst: Path) -> None:
+        """Copy title/artist/album/cover from the ALAC source into WAV/AIFF ID3v2."""
+        from mutagen import File as MFile
+        from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TPE2, TDRC, TRCK, TPOS
+        from mutagen.wave import WAVE
+        from mutagen.aiff import AIFF
+
+        srcf = MFile(str(src))
+        st = getattr(srcf, "tags", None)
+        if not st:
+            return
+        def first(*keys):
+            for k in keys:
+                v = st.get(k)
+                if v:
+                    try:
+                        return str(v[0]) if isinstance(v, list) else str(v)
+                    except Exception:  # noqa: BLE001
+                        return str(v)
+            return None
+        if dst.suffix.lower() == ".aiff":
+            out = AIFF(str(dst))
+        else:
+            out = WAVE(str(dst))
+        if out.tags is None:
+            out.add_tags()
+        t = out.tags
+        title = first("\xa9nam", "title")
+        artist = first("\xa9ART", "artist")
+        album = first("\xa9alb", "album")
+        album_artist = first("aART", "albumartist")
+        date = first("\xa9day", "date")
+        trck = first("trkn", "tracknumber")
+        if title: t.add(TIT2(encoding=3, text=[title]))
+        if artist: t.add(TPE1(encoding=3, text=[artist]))
+        if album: t.add(TALB(encoding=3, text=[album]))
+        if album_artist: t.add(TPE2(encoding=3, text=[album_artist]))
+        if date: t.add(TDRC(encoding=3, text=[date]))
+        if trck: t.add(TRCK(encoding=3, text=[trck]))
+        cov = getattr(srcf, "tags", None)
+        data = None
+        if cov:
+            for v in cov.values():
+                for item in (v if isinstance(v, list) else [v]):
+                    if item.__class__.__name__ == "MP4Cover":
+                        data = bytes(item)
+                        break
+                if data:
+                    break
+        if data:
+            mime = "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+            t.add(APIC(encoding=3, mime=mime, type=3, desc="cover", data=data))
+        out.save()
 
     async def _safe_title(self, song: Any) -> str:
         try:
@@ -630,10 +743,13 @@ async def main() -> None:
             elif cmd == "cancel":
                 bridge.cancelled = True
                 data = {"ok": True}
+            elif cmd == "config":
+                bridge.keep_original = bool(msg.get("keep_original", False))
+                data = {"ok": True}
             elif cmd == "download":
                 job = msg.get("job", req_id)
                 emit({"id": req_id, "ok": True, "data": {"started": True}})
-                t = asyncio.create_task(bridge.download(job, msg.get("urls", []), msg.get("out", ""), msg.get("want", "original"), msg.get("codecs", ["alac", "aac"])))
+                t = asyncio.create_task(bridge.download(job, msg.get("urls", []), msg.get("out", ""), msg.get("want", "wav"), msg.get("codecs", ["alac", "aac"]), msg.get("keep_original")))
                 tasks.add(t)
                 t.add_done_callback(tasks.discard)
                 return

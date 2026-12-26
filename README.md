@@ -56,7 +56,10 @@ Apple-style interface (SF-ish type, red accent, pill controls).
 - **Download** works the same way: paste an Apple Music song/album/playlist/
   artist link (or `https://music.apple.com/…`) and preview first, then download.
   Formats are **ALAC lossless** (or hi-res ALAC when Apple offers it), falling
-  back to **AAC 256k**. Output format can be Original (`.m4a`), WAV or AIFF.
+  back to **AAC 256k**. Apple's ALAC arrives wrapped in `.m4a`, which browsers
+  can't decode, so the default output is **WAV** — the same PCM samples,
+  re-wrapped with tags and cover art. **FLAC** and **AIFF** are available too;
+  all three are bit-identical to the ALAC stream. Pick the default in Settings.
 - **Your Apple Music** lists your Apple Music library playlists and your
   library songs, with covers; click one to preview and download.
 - **Search** the Apple Music catalog from the same search box (songs, albums,
@@ -74,7 +77,14 @@ Music side is opened, or run `spotisnatch setup-apple`. It needs `uv` or
   episode) and hit Download. One link shows a preview with cover art and the
   track list first. **Now playing** grabs the track currently playing in the
   Spotify desktop app. Output format: **Original** (Spotify's own `.ogg`/`.flac`),
-  **WAV**, or **AIFF**.
+  **WAV**, **FLAC**, or **AIFF**. The format bar above the Download button has a
+  **Default** button that follows the format saved in Settings, and WAV / FLAC /
+  AIFF / Original override it for the session.
+- **Settings** — choose the default file format for each service (Spotify:
+  Original / WAV / FLAC / AIFF; Apple Music: WAV / FLAC / AIFF / Original .m4a),
+  Apple quality (prefer lossless over AAC; keep the original `.m4a` next to the
+  converted file), and the download folder. Settings persist in
+  `~/.config/spotisnatch/settings.json` and take effect on the next download.
 - **Library** — everything you've downloaded, read from disk: album art, format
   badges (FLAC 16-bit, Vorbis), duration, filter by All / Lossless / 320k. Click
   a card to play it in the built-in player; right-click to reveal it in Finder.
@@ -115,7 +125,12 @@ needs Spotify's lossless entitlement on your account; without it tracks still
 come down at Vorbis 320k.
 
 WAV / AIFF are uncompressed PCM containers written by `ffmpeg` from the
-finished stream — lossless when the source was FLAC.
+finished stream — lossless when the source was FLAC. FLAC output keeps a FLAC
+source untouched and encodes a lossy source as lossless-compressed FLAC. WAV
+and AIFF get ID3v2 tags plus cover art; converted files are bit-identical to
+what was decoded (verified by PCM checksum). Converting an already-FLAC stream
+to FLAC is a no-op, and a `keep original` Apple setting leaves the source
+`.m4a` beside the converted file.
 
 ---
 

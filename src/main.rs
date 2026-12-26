@@ -11,7 +11,7 @@ mod engine;
 /// self-contained; it is written to the config dir on demand.
 const AM_BRIDGE_SRC: &str = include_str!("../scripts/am_bridge.py");
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -39,7 +39,7 @@ struct Cli {
     /// Output folder (default ~/Music/SpotiSnatch)
     #[arg(long, global = true)]
     out: Option<String>,
-    /// File format: original (Spotify .ogg/.flac), wav, or aiff
+    /// File format: original (Spotify .ogg/.flac), wav, flac, or aiff
     #[arg(long, global = true, default_value = "original")]
     format: String,
     /// Port for the local web app
@@ -166,21 +166,117 @@ struct Job {
     lines: Vec<String>,
     /// current per-item note ("134s", "320k", "FLAC") while running
     note: String,
+    /// Format asked for when the job was queued (original | wav | flac | aiff)
+    #[serde(default)]
+    format: String,
     done: usize,
     total: usize,
     started: u64,
     finished: u64,
 }
 
+/// User-configurable settings, persisted to the config folder. Every field
+/// here changes real behaviour (checked where it is used), not decoration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Settings {
+    /// Default format for Spotify downloads: original | wav | flac | aiff
+    #[serde(default = "d_spotify_fmt")]
+    spotify_format: String,
+    /// Default format for Apple Music downloads: wav | flac | aiff | original
+    #[serde(default = "d_apple_fmt")]
+    apple_format: String,
+    /// Where downloads are saved. Empty = the default (~/Music/SpotiSnatch).
+    #[serde(default)]
+    out_dir: String,
+    /// Prefer Apple lossless (ALAC) over AAC 256k when both are offered.
+    #[serde(default = "d_true")]
+    apple_lossless: bool,
+    /// Save the original Apple .m4a alongside the converted WAV/FLAC.
+    #[serde(default)]
+    keep_original_apple: bool,
+}
+
+fn d_spotify_fmt() -> String { "original".into() }
+fn d_apple_fmt() -> String { "wav".into() }
+fn d_true() -> bool { true }
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            spotify_format: d_spotify_fmt(),
+            apple_format: d_apple_fmt(),
+            out_dir: String::new(),
+            apple_lossless: true,
+            keep_original_apple: false,
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> PathBuf {
+        config_dir().join("settings.json")
+    }
+    fn load() -> Settings {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
+            .map(Self::sanitize)
+            .unwrap_or_default()
+    }
+    fn save(&self) {
+        let _ = std::fs::create_dir_all(config_dir());
+        if let Ok(t) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), t);
+        }
+    }
+    /// Clamp values to what the app actually supports.
+    fn sanitize(mut self) -> Self {
+        let ok = |v: &str, allowed: &[&str], d: &str| {
+            let v = v.trim().to_ascii_lowercase();
+            if allowed.contains(&v.as_str()) { v } else { d.to_string() }
+        };
+        self.spotify_format = ok(&self.spotify_format, &["original", "wav", "flac", "aiff"], "original");
+        self.apple_format = ok(&self.apple_format, &["original", "wav", "flac", "aiff"], "wav");
+        self.out_dir = self.out_dir.trim().to_string();
+        self
+    }
+    fn out_path(&self, fallback: &Path) -> PathBuf {
+        if self.out_dir.is_empty() {
+            fallback.to_path_buf()
+        } else {
+            expand_tilde(&self.out_dir)
+        }
+    }
+    fn spotify_out(&self) -> engine::OutFormat {
+        engine::OutFormat::from_str(&self.spotify_format)
+    }
+    fn apple_out(&self) -> engine::OutFormat {
+        engine::OutFormat::from_str(&self.apple_format)
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     session: Arc<tokio::sync::OnceCell<Session>>,
     jobs: Arc<Mutex<Vec<Job>>>,
+    /// The default output folder (CLI --out or ~/Music/SpotiSnatch).
     out: PathBuf,
+    settings: Arc<Mutex<Settings>>,
+    /// Spotify jobs (one at a time; can wait on the license cooldown).
     tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
+    /// Apple Music jobs run on their own queue so they are never stuck behind
+    /// a Spotify license cooldown.
+    apple_tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
     login_state: Arc<Mutex<Option<String>>>,
     apple: Arc<apple::Apple>,
     apple_login: Arc<Mutex<Option<String>>>,
+}
+
+impl AppState {
+    /// The folder downloads go to right now (settings override the default).
+    fn out_dir(&self) -> PathBuf {
+        self.settings.lock().unwrap().out_path(&self.out)
+    }
 }
 
 fn now_ts() -> u64 {
@@ -201,6 +297,7 @@ fn new_job(state: &AppState, url: &str, title: &str) -> u64 {
         status: "queued".into(),
         lines: Vec::new(),
         note: String::new(),
+        format: String::new(),
         done: 0,
         total: 0,
         started: 0,
@@ -275,22 +372,30 @@ fn load_jobs(state: &AppState) {
     let Ok(mut jobs) = serde_json::from_str::<Vec<Job>>(&text) else { return };
     // Jobs that were in flight when the app stopped are re-queued (the license
     // cooldown is persisted separately, so they resume where they left off).
-    let mut retry: Vec<(u64, String)> = Vec::new();
+    let mut retry: Vec<(u64, String, engine::OutFormat)> = Vec::new();
     for j in jobs.iter_mut() {
         if matches!(j.status.as_str(), "queued" | "running" | "waiting") {
             j.status = "queued".into();
             j.note.clear();
-            retry.push((j.id, j.url.clone()));
+            let want = if j.format.is_empty() {
+                engine::OutFormat::Original
+            } else {
+                engine::OutFormat::from_str(&j.format)
+            };
+            retry.push((j.id, j.url.clone(), want));
         }
     }
     *state.jobs.lock().unwrap() = jobs;
-    for (id, url) in retry {
-        let _ = state.tx.send((id, url, state_default_format()));
+    for (id, url, want) in retry {
+        let _ = send_job(state, id, url, want);
     }
 }
 
-fn state_default_format() -> engine::OutFormat {
-    engine::OutFormat::Original
+/// Route a job to the right queue (Apple Music has its own worker).
+fn send_job(state: &AppState, id: u64, url: String, want: engine::OutFormat) -> Result<(), ()> {
+    let is_apple = service_of(&url) == "apple";
+    let tx = if is_apple { &state.apple_tx } else { &state.tx };
+    tx.send((id, url, want)).map_err(|_| ())
 }
 
 /// Which music service a link belongs to.
@@ -358,7 +463,7 @@ async fn run_job(state: AppState, id: u64, url: String, want: engine::OutFormat)
         push_line(&state, id, "❌ Nothing downloadable in that link.".into());
         return;
     }
-    let out = state.out.clone();
+    let out = state.out_dir();
     let mut ok = 0usize;
     let mut fail = 0usize;
     let mut cancelled = false;
@@ -433,11 +538,14 @@ async fn run_job(state: AppState, id: u64, url: String, want: engine::OutFormat)
 async fn worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
     while let Some((id, url, want)) = rx.recv().await {
         engine::clear_cancel();
-        if service_of(&url) == "apple" {
-            run_apple_job(state.clone(), id, url, want).await;
-        } else {
-            run_job(state.clone(), id, url, want).await;
-        }
+        run_job(state.clone(), id, url, want).await;
+    }
+}
+
+/// Apple Music jobs: separate queue so a Spotify license wait never holds them.
+async fn apple_worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
+    while let Some((id, url, want)) = rx.recv().await {
+        run_apple_job(state.clone(), id, url, want).await;
     }
 }
 
@@ -515,16 +623,29 @@ fn handle_apple_event(state: &AppState, ev: &Value) {
                     let status = ev.get("status").and_then(|x| x.as_str()).unwrap_or("downloaded");
                     let codec = ev.get("codec").and_then(|x| x.as_str()).unwrap_or("");
                     let bytes = ev.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let mut total = total;
                     with_job(state, id, |j| {
                         j.done = idx as usize;
                         if total > 0 { j.total = total as usize; }
+                        else { total = j.total as u64; }
                     });
-                    let label = match codec {
-                        "alac-hires" => "ALAC hi-res",
-                        "alac-lossless" | "alac" => "ALAC lossless",
-                        "aac" => "AAC 256k",
-                        other if !other.is_empty() => other,
-                        _ => "audio",
+                    let fmt = ev.get("format").and_then(|x| x.as_str()).unwrap_or("");
+                    let label = if codec.is_empty() && status == "skipped" {
+                        // Already on disk from an earlier run; gamdl didn't fetch it again.
+                        "already downloaded".to_string()
+                    } else {
+                        let base = match codec {
+                            "alac-hires" => "ALAC hi-res",
+                            "alac-lossless" | "alac" => "ALAC lossless",
+                            "aac" => "AAC 256k",
+                            other if !other.is_empty() => other,
+                            _ => "audio",
+                        };
+                        if matches!(fmt, "wav" | "flac" | "aiff") {
+                            format!("{base} → {}", fmt.to_ascii_uppercase())
+                        } else {
+                            base.to_string()
+                        }
                     };
                     let mark = if status == "skipped" { "⏭" } else { "✓" };
                     push_line(
@@ -588,18 +709,25 @@ async fn run_apple_job(state: AppState, id: u64, url: String, want: engine::OutF
     }
     set_status(&state, id, "running");
     push_line(&state, id, "→ Resolving Apple Music link…".into());
-    let want_s = match want {
-        engine::OutFormat::Wav => "wav",
-        engine::OutFormat::Aiff => "aiff",
-        engine::OutFormat::Original => "original",
-    };
+    let want_s = want.as_str();
     let urls = vec![url.clone()];
-    let codecs = vec!["alac", "aac"];
+    let (lossless, keep_original) = {
+        let s = state.settings.lock().unwrap();
+        (s.apple_lossless, s.keep_original_apple)
+    };
+    let codecs: Vec<&str> = if lossless { vec!["alac", "aac"] } else { vec!["aac"] };
     match state
         .apple
         .call(
             "download",
-            json!({ "job": id, "urls": urls, "out": state.out.display().to_string(), "want": want_s, "codecs": codecs }),
+            json!({
+                "job": id,
+                "urls": urls,
+                "out": state.out_dir().display().to_string(),
+                "want": want_s,
+                "codecs": codecs,
+                "keep_original": keep_original,
+            }),
         )
         .await
     {
@@ -631,7 +759,8 @@ struct DownloadReq {
 }
 
 async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) -> Json<Value> {
-    let want = engine::OutFormat::from_str(req.format.as_deref().unwrap_or("original"));
+    let requested = req.format.as_deref().map(|f| f.trim().to_ascii_lowercase());
+    let settings = st.settings.lock().unwrap().clone();
     // Accept several links separated by whitespace/newlines in one box,
     // including spotify: URIs.
     let mut ids = Vec::new();
@@ -661,8 +790,14 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
         }
         // Give the job a friendly title straight away when it's a simple track.
         let title = if is_apple { apple_friendly_title(&part) } else { friendly_title(&part) };
+        // The format comes from the request, else the per-service default in Settings.
+        let want = match requested.as_deref() {
+            Some(f) if f != "default" && !f.is_empty() => engine::OutFormat::from_str(f),
+            _ => if is_apple { settings.apple_out() } else { settings.spotify_out() },
+        };
         let id = new_job(&st, &part, &title);
-        let _ = st.tx.send((id, part, want));
+        with_job(&st, id, |j| j.format = want.as_str().to_string());
+        let _ = send_job(&st, id, part, want);
         ids.push(id);
     }
     Json(json!({ "ids": ids }))
@@ -760,7 +895,7 @@ async fn api_status(State(st): State<AppState>) -> Json<Value> {
     Json(json!({
         "authed": authed,
         "login": login,
-        "out": st.out.display().to_string(),
+        "out": st.out_dir().display().to_string(),
         "rate_limit": { "waiting": paused, "seconds": rem, "streak": streak },
     }))
 }
@@ -783,7 +918,7 @@ async fn api_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) ->
             let kind = if uri.item_type() == "unknown" { "liked" } else { uri.item_type() };
             let cover = items.iter().find_map(|i| i.cover.clone());
             // Mark which tracks are already on disk (by Spotify id in the filename).
-            let out_dir = st.out.clone();
+            let out_dir = st.out_dir();
             let have: std::collections::HashSet<String> =
                 tokio::task::spawn_blocking(move || engine::scan_files(&out_dir))
                     .await
@@ -844,11 +979,11 @@ async fn api_search(State(st): State<AppState>, Query(req): Query<SearchReq>) ->
 
 /// The downloaded library on disk.
 async fn api_files(State(st): State<AppState>) -> Json<Value> {
-    let out = st.out.clone();
+    let out = st.out_dir();
     let files = tokio::task::spawn_blocking(move || engine::scan_files(&out))
         .await
         .unwrap_or_default();
-    Json(json!({"files": files, "folder": st.out.display().to_string()}))
+    Json(json!({"files": files, "folder": st.out_dir().display().to_string()}))
 }
 
 #[derive(Deserialize)]
@@ -869,8 +1004,14 @@ fn safe_join(root: &std::path::Path, child: &str) -> Option<PathBuf> {
 
 /// Serve a library file for in-app playback (with Range support).
 async fn api_audio(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<FileReq>) -> Response {
-    let Some(path) = safe_join(&st.out, &q.path) else {
+    let path_root = st.out_dir();
+    let Some(orig_path) = safe_join(&path_root, &q.path) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    // Browsers can't decode ALAC; serve a transcoded WAV of it instead.
+    let path = match maybe_alac_playback_wav(&st, &orig_path).await {
+        Some(wav) => wav,
+        None => orig_path,
     };
     let Ok(bytes) = tokio::fs::read(&path).await else {
         return (StatusCode::NOT_FOUND, "unreadable").into_response();
@@ -921,7 +1062,8 @@ async fn api_audio(State(st): State<AppState>, headers: HeaderMap, Query(q): Que
 
 /// Embedded cover art of a library file (for the grid cards).
 async fn api_cover(State(st): State<AppState>, Query(q): Query<FileReq>) -> Response {
-    let Some(path) = safe_join(&st.out, &q.path) else {
+    let path_root = st.out_dir();
+    let Some(path) = safe_join(&path_root, &q.path) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
     let cover = tokio::task::spawn_blocking(move || engine::read_cover(&path))
@@ -940,7 +1082,8 @@ async fn api_cover(State(st): State<AppState>, Query(q): Query<FileReq>) -> Resp
 
 /// Reveal a downloaded file in Finder.
 async fn api_reveal(State(st): State<AppState>, Json(req): Json<FileReq>) -> Json<Value> {
-    if let Some(path) = safe_join(&st.out, &req.path) {
+    let path_root = st.out_dir();
+    if let Some(path) = safe_join(&path_root, &req.path) {
         engine::reveal_file(&path);
         Json(json!({"ok": true}))
     } else {
@@ -1132,7 +1275,7 @@ async fn api_apple_preview(State(st): State<AppState>, Query(q): Query<PreviewRe
     match st.apple.call("preview", json!({"url": url})).await {
         Ok(mut v) => {
             // Annotate with already-downloaded info from local scan.
-            let out_dir = st.out.clone();
+            let out_dir = st.out_dir();
             let have: std::collections::HashSet<String> =
                 tokio::task::spawn_blocking(move || engine::scan_files(&out_dir))
                     .await
@@ -1218,6 +1361,109 @@ end if"#;
     }
 }
 
+// ------------------------------------------------------------------ settings API
+
+async fn api_settings_get(State(st): State<AppState>) -> Json<Value> {
+    let s = st.settings.lock().unwrap().clone();
+    Json(json!({
+        "spotify_format": s.spotify_format,
+        "apple_format": s.apple_format,
+        "out_dir": s.out_dir,
+        "effective_out": st.out_dir().display().to_string(),
+        "apple_lossless": s.apple_lossless,
+        "keep_original_apple": s.keep_original_apple,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SettingsPatch {
+    #[serde(default)]
+    spotify_format: Option<String>,
+    #[serde(default)]
+    apple_format: Option<String>,
+    #[serde(default)]
+    out_dir: Option<String>,
+    #[serde(default)]
+    apple_lossless: Option<bool>,
+    #[serde(default)]
+    keep_original_apple: Option<bool>,
+}
+
+async fn api_settings_set(State(st): State<AppState>, Json(p): Json<SettingsPatch>) -> Json<Value> {
+    let mut s = st.settings.lock().unwrap().clone();
+    if let Some(v) = p.spotify_format { s.spotify_format = v; }
+    if let Some(v) = p.apple_format { s.apple_format = v; }
+    if let Some(v) = p.out_dir { s.out_dir = v; }
+    if let Some(v) = p.apple_lossless { s.apple_lossless = v; }
+    if let Some(v) = p.keep_original_apple { s.keep_original_apple = v; }
+    let s = s.sanitize();
+    if !s.out_dir.is_empty() {
+        let dir = s.out_path(&st.out);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return Json(json!({"ok": false, "error": format!("can't use that folder: {e}")}));
+        }
+    }
+    s.save();
+    *st.settings.lock().unwrap() = s.clone();
+    // Keep the Apple bridge's "keep original" flag in sync.
+    let _ = st.apple.send("config", json!({"keep_original": s.keep_original_apple})).await;
+    Json(json!({
+        "ok": true,
+        "spotify_format": s.spotify_format,
+        "apple_format": s.apple_format,
+        "out_dir": s.out_dir,
+        "effective_out": st.out_dir().display().to_string(),
+        "apple_lossless": s.apple_lossless,
+        "keep_original_apple": s.keep_original_apple,
+    }))
+}
+
+/// On-the-fly playback fallback: browsers can't decode ALAC (Apple's lossless
+/// .m4a), so for such files we transcode once to a cached WAV under the config
+/// folder and serve that. Spotify's Ogg/FLAC and WAV/MP3 play natively.
+async fn maybe_alac_playback_wav(st: &AppState, path: &std::path::Path) -> Option<PathBuf> {
+    if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("m4a")) != Some(true) {
+        return None;
+    }
+    if !engine::is_alac(path) {
+        return None;
+    }
+    // Cache key: path + mtime so a replaced file transcodes fresh.
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let key = format!("{:x}-{mtime}", simple_hash(&path.to_string_lossy()));
+    let cache_dir = config_dir().join("playback-cache");
+    let out = cache_dir.join(format!("{key}.wav"));
+    if out.exists() {
+        return Some(out);
+    }
+    std::fs::create_dir_all(&cache_dir).ok()?;
+    let tmp = cache_dir.join(format!("{key}.part.wav"));
+    let status = tokio::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(path)
+        .args(["-map", "0:a", "-c:a", "pcm_s16le"])
+        .arg(&tmp)
+        .status()
+        .await
+        .ok()?;
+    if !status.success() || !tmp.exists() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    std::fs::rename(&tmp, &out).ok()?;
+    Some(out)
+}
+
+fn simple_hash(s: &str) -> u64 {
+    let mut h: u64 = 1469598103934665603;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -1236,6 +1482,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/cover", get(api_cover))
         .route("/api/reveal", post(api_reveal))
         .route("/api/quit", post(api_quit))
+        .route("/api/settings", get(api_settings_get).post(api_settings_set))
         .route("/api/apple/status", get(api_apple_status))
         .route("/api/apple/setup", post(api_apple_setup))
         .route("/api/apple/login/start", post(api_apple_login_start))
@@ -1406,6 +1653,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
     // doesn't immediately hit Spotify's quota again.
     engine::init_rate_state_from_disk();
     let (tx, rx) = mpsc::unbounded_channel();
+    let (apple_tx, apple_rx) = mpsc::unbounded_channel();
     let session = Arc::new(tokio::sync::OnceCell::new());
 
     // Once the UI has had a moment to load, start the appropriate Spotify flow:
@@ -1462,15 +1710,30 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         session,
         jobs: Arc::new(Mutex::new(Vec::new())),
         out: out.clone(),
+        settings: Arc::new(Mutex::new(Settings::load())),
         tx,
+        apple_tx,
         login_state,
         apple: apple.clone(),
         apple_login: Arc::new(Mutex::new(None)),
     };
     spawn_apple_event_pump(state.clone());
+    // Push the saved Apple options to the bridge whenever it runs (the bridge
+    // also receives them with every download, so a restart can't drift).
+    {
+        let st_cfg = state.clone();
+        tokio::spawn(async move {
+            let keep = st_cfg.settings.lock().unwrap().keep_original_apple;
+            if st_cfg.apple.python().exists() {
+                let _ = st_cfg.apple.send("config", json!({"keep_original": keep})).await;
+            }
+        });
+    }
     load_jobs(&state);
     tokio::spawn(worker(state.clone(), rx));
+    tokio::spawn(apple_worker(state.clone(), apple_rx));
 
+    let effective_out = state.out_dir();
     let app = build_router(state);
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
@@ -1482,7 +1745,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
     };
     let url = format!("http://127.0.0.1:{port}/");
     println!("spotisnatch — open {url}");
-    println!("saving to {}", out.display());
+    println!("saving to {}", effective_out.display());
     if !no_open {
         let _ = std::process::Command::new("open").arg(&url).spawn();
     }

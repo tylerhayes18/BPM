@@ -471,6 +471,43 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
 .footer code{color:var(--dim);font-family:ui-monospace,Menlo,monospace}
 .linkbtn{color:var(--accent2);font-weight:650;font-size:12.5px}
 .linkbtn:hover{text-decoration:underline}
+
+/* ---------- settings ---------- */
+#view-settings{max-width:760px}
+.set-card{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:18px 20px;margin:0 0 14px}
+.set-h{margin:0 0 10px}
+.set-h h3{margin:0;font-size:14.5px;font-weight:750;letter-spacing:-.1px}
+.set-h p{margin:3px 0 0;color:var(--dim);font-size:12.5px;line-height:1.45}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.set-label{min-width:0;flex:1 1 240px;display:flex;flex-direction:column;gap:2px}
+.set-label b{font-size:13.5px;font-weight:700}
+.set-label span{color:var(--dim);font-size:12.5px;line-height:1.45}
+.set-label code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--dim);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.set-hint{color:var(--dim2);font-size:12px;padding:0 0 2px;min-height:0}
+.set-hint:empty{display:none}
+.set-hint.bad{color:var(--bad)}
+#setSpotifyFmt,#setAppleFmt{flex-wrap:wrap}
+.set-toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line);cursor:pointer;position:relative}
+.set-toggle input{position:absolute;opacity:0;width:0;height:0}
+.sw{flex:none;width:42px;height:25px;border-radius:99px;background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background .18s var(--ease), border-color .18s;cursor:pointer}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:19px;height:19px;border-radius:50%;background:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s var(--ease), background .18s}
+.set-toggle input:checked + .sw{background:var(--accent);border-color:transparent}
+.set-toggle input:checked + .sw::after{transform:translateX(17px);background:var(--accent-ink)}
+.set-toggle input:focus-visible + .sw{outline:2px solid var(--accent);outline-offset:2px}
+.set-toggle input:disabled + .sw{opacity:.4;cursor:default}
+.set-folder{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
+.set-folder input{height:36px;min-width:220px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 12px;font-size:13px}
+.set-folder input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%, transparent)}
+.set-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 2px 0;flex-wrap:wrap}
+.set-saved{color:var(--accent2);font-size:12.5px;font-weight:650}
+.set-saved.bad{color:var(--bad)}
+[data-service="apple"] .set-card{border-radius:18px;background:linear-gradient(180deg,var(--panel),var(--bg2))}
+[data-service="apple"] .set-hint{color:var(--dim)}
+@media (max-width:560px){
+  .set-row,.set-toggle{gap:10px}
+  .set-folder{flex:1 1 100%}
+  .set-folder input{flex:1;min-width:0}
+}
 @media (max-width:820px){
   .top{gap:8px 10px;padding:10px 14px;flex-wrap:wrap}
   .searchwrap{order:5;flex-basis:100%;max-width:none}
@@ -514,6 +551,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <button data-view="library">Library</button>
     <button data-view="playlists" id="navPlaylists">Your Spotify</button>
     <button data-view="queue">Queue</button>
+    <button data-view="settings">Settings</button>
   </nav>
   <div class="searchwrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -575,8 +613,10 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
           Download
         </button>
         <div class="seg" id="fmtSeg" title="Output format">
-          <button data-f="original" class="on">Original</button>
+          <button data-f="default" class="on">Default</button>
+          <button data-f="original" id="fmtOriginal">Original</button>
           <button data-f="wav">WAV</button>
+          <button data-f="flac">FLAC</button>
           <button data-f="aiff">AIFF</button>
         </div>
         <span class="meta-line"><kbd>⌘</kbd><kbd>↵</kbd> preview or download</span>
@@ -620,6 +660,67 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       <button id="cancelBtn" class="btn small danger" style="display:none">Cancel current</button>
     </div>
     <div class="qlist" id="queueList"></div>
+  </section>
+
+  <!-- SETTINGS VIEW -->
+  <section class="view" id="view-settings">
+    <div class="head">
+      <div><h2>Settings</h2><p>Defaults for every download. Saved on this Mac.</p></div>
+    </div>
+    <div class="set-card">
+      <div class="set-h"><h3>Download format</h3><p>Applied when you hit Download without picking a format in the bar on the main page.</p></div>
+      <div class="set-row">
+        <div class="set-label"><b>Spotify</b><span>Spotify's own streams are Ogg Vorbis 320k, or lossless FLAC when the release is licensed for it.</span></div>
+        <div class="seg" id="setSpotifyFmt" role="group" aria-label="Spotify default format">
+          <button data-f="original">Original</button>
+          <button data-f="wav">WAV</button>
+          <button data-f="flac">FLAC</button>
+          <button data-f="aiff">AIFF</button>
+        </div>
+      </div>
+      <div class="set-hint" id="setSpotifyHint"></div>
+      <div class="set-row">
+        <div class="set-label"><b>Apple Music</b><span>Apple sends lossless ALAC. WAV and FLAC are the same audio, re-wrapped so every player (including this one) can open it.</span></div>
+        <div class="seg" id="setAppleFmt" role="group" aria-label="Apple Music default format">
+          <button data-f="wav">WAV</button>
+          <button data-f="flac">FLAC</button>
+          <button data-f="aiff">AIFF</button>
+          <button data-f="original">Original .m4a</button>
+        </div>
+      </div>
+      <div class="set-hint" id="setAppleHint"></div>
+    </div>
+
+    <div class="set-card">
+      <div class="set-h"><h3>Apple Music quality</h3><p>What to ask Apple for, and what to keep on disk.</p></div>
+      <label class="set-toggle">
+        <span class="set-label"><b>Lossless when available</b><span>Prefer ALAC (lossless) over AAC 256k. Turn off to save space and download faster.</span></span>
+        <input type="checkbox" id="setAppleLossless">
+        <i class="sw" aria-hidden="true"></i>
+      </label>
+      <label class="set-toggle">
+        <span class="set-label"><b>Keep the original .m4a</b><span>Leave Apple's ALAC file next to the converted WAV/FLAC. Off for WAV, FLAC and AIFF, the original is removed after conversion.</span></span>
+        <input type="checkbox" id="setKeepOriginal">
+        <i class="sw" aria-hidden="true"></i>
+      </label>
+    </div>
+
+    <div class="set-card">
+      <div class="set-h"><h3>Save location</h3><p>Where new downloads go. Files already saved elsewhere stay where they are.</p></div>
+      <div class="set-row">
+        <div class="set-label"><b>Folder</b><span>Leave empty for the default <code>~/Music/SpotiSnatch</code>. Accepts <code>~/</code>.</span></div>
+        <div class="set-folder">
+          <input id="setOutDir" type="text" placeholder="~/Music/SpotiSnatch" spellcheck="false" autocomplete="off">
+          <button id="setOutSave" class="btn small">Save folder</button>
+        </div>
+      </div>
+      <div class="set-hint" id="setOutHint"></div>
+    </div>
+
+    <div class="set-foot">
+      <span class="set-saved" id="setSaved" aria-live="polite"></span>
+      <button id="setReset" class="btn small ghost">Reset to defaults</button>
+    </div>
   </section>
 
   <!-- SPOTIFY LIBRARY + SEARCH RESULTS (shown inside download view via search) -->
@@ -687,7 +788,19 @@ const svg = {
 const state = {
   view: "download",
   service: localStorage.getItem("sf.service") === "apple" ? "apple" : "spotify",
-  fmt: localStorage.getItem("sf.fmt") || "original",
+  // "default" follows the per-service format saved in Settings; a concrete
+  // value (original|wav|flac|aiff) is a one-off override for this session.
+  // Old builds stored "original" as the untouched default. Treat that (once)
+  // as "default" so the new Settings defaults actually take effect; a fresh
+  // pick of Original on the bar still overrides for the session.
+  fmt: (function(){
+    if (!localStorage.getItem("sf.fmtMigrated")){
+      if (localStorage.getItem("sf.fmt") === "original") localStorage.removeItem("sf.fmt");
+      localStorage.setItem("sf.fmtMigrated", "1");
+    }
+    return localStorage.getItem("sf.fmt") || "default";
+  })(),
+  settings: null,
   authed: false,
   login: null,
   am: { venv_ready:false, running:false, setting_up:false, setup_note:"", authed:false, login:null },
@@ -730,6 +843,7 @@ function applyService(){
   now.lastChild.textContent = apple ? " Now playing (Music)" : " Now playing";
   // Swap which sign-in card shows.
   state.library = null;
+  renderFmtSeg();
   if (apple) loadAppleStatus(true);
   renderSigninCards();
 }
@@ -821,6 +935,7 @@ function setView(v){
   $$(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + v));
   if (v === "library") refreshFiles();
   if (v === "queue") renderQueue();
+  if (v === "settings") loadSettings();
   if (v === "download") refreshFiles();
   if (v === "playlists"){
     if (state.service === "apple"){ if (!state.amLibrary) loadAppleLibrary(); }
@@ -831,16 +946,109 @@ $$(".nav button").forEach(b => b.addEventListener("click", () => setView(b.datas
 $("#openLib").addEventListener("click", () => setView("library"));
 
 // ---------------------------------------------------------------- format seg
+// "Default" follows the format saved in Settings for the active service
+// (Spotify and Apple Music each have their own). Picking a concrete format
+// is a one-off override and is remembered until changed back to Default.
+function fmtLabel(f){
+  if (f === "original") return state.service === "apple" ? "Original .m4a" : "Original";
+  return String(f || "").toUpperCase();
+}
+function serviceDefaultFormat(){
+  const s = state.settings;
+  if (!s) return state.service === "apple" ? "wav" : "original";
+  return state.service === "apple" ? s.apple_format : s.spotify_format;
+}
+function renderFmtSeg(){
+  const def = serviceDefaultFormat();
+  $$("#fmtSeg button").forEach(b => {
+    const on = b.dataset.f === state.fmt;
+    b.classList.toggle("on", on);
+    if (b.dataset.f === "default"){
+      b.textContent = "Default · " + fmtLabel(def);
+      b.title = `${state.service === "apple" ? "Apple Music" : "Spotify"} default from Settings: ${fmtLabel(def)}`;
+    }
+    if (b.dataset.f === "original"){
+      b.textContent = state.service === "apple" ? "Original .m4a" : "Original";
+      b.title = state.service === "apple" ? "Apple's original ALAC .m4a, untouched" : "Spotify's own file (.flac or .ogg), untouched";
+    }
+  });
+}
 (function(){
   $$("#fmtSeg button").forEach(b => {
-    b.classList.toggle("on", b.dataset.f === state.fmt);
     b.addEventListener("click", () => {
       state.fmt = b.dataset.f;
       localStorage.setItem("sf.fmt", state.fmt);
-      $$("#fmtSeg button").forEach(x => x.classList.toggle("on", x === b));
+      renderFmtSeg();
     });
   });
 })();
+
+// ---------------------------------------------------------------- settings
+const FMT_NAMES = { original: "Original", wav: "WAV", flac: "FLAC", aiff: "AIFF" };
+async function loadSettings(){
+  try{
+    const s = await (await fetch("/api/settings")).json();
+    state.settings = s;
+    renderSettings();
+    renderFmtSeg();
+  }catch(e){}
+}
+function renderSettings(){
+  const s = state.settings;
+  if (!s) return;
+  $$("#setSpotifyFmt button").forEach(b => b.classList.toggle("on", b.dataset.f === s.spotify_format));
+  $$("#setAppleFmt button").forEach(b => b.classList.toggle("on", b.dataset.f === s.apple_format));
+  $("#setAppleLossless").checked = !!s.apple_lossless;
+  $("#setKeepOriginal").checked = !!s.keep_original_apple;
+  // "Keep the original" only matters when the Apple format converts the .m4a.
+  const converting = s.apple_format !== "original";
+  $("#setKeepOriginal").disabled = !converting;
+  $("#setOutDir").value = s.out_dir || "";
+  $("#setOutDir").placeholder = "~/Music/SpotiSnatch";
+  const appleFmtName = s.apple_format === "original" ? "the original .m4a" : FMT_NAMES[s.apple_format] || s.apple_format;
+  const spHint = s.spotify_format === "original"
+    ? "Original keeps Spotify's own file: FLAC when Spotify has it for that track, otherwise Ogg Vorbis 320k. Nothing is re-encoded."
+    : s.spotify_format === "flac"
+      ? "FLAC is lossless compression. A Spotify FLAC stream is kept bit-for-bit; a 320k Vorbis stream is decoded and stored in FLAC without loss (still 320k of real detail, bigger file)."
+      : `${(s.spotify_format||"").toUpperCase()} is uncompressed PCM. A Spotify FLAC stream stays lossless; a 320k Vorbis stream is decoded and stored as-is (no quality added or lost), but the file is much bigger.`;
+  $("#setSpotifyHint").textContent = spHint;
+  const apHint = s.apple_format === "original"
+    ? "Apple's lossless ALAC .m4a. Smallest lossless file, but this app's player converts it to a temp WAV to play it."
+    : s.apple_format === "flac"
+      ? "ALAC is decoded to the same PCM and saved as FLAC — bit-identical audio, smaller than WAV, cover art and tags embedded."
+      : `ALAC is decoded to the same PCM and saved as ${(s.apple_format||"").toUpperCase()} — bit-identical audio, tags and cover embedded.`;
+  $("#setAppleHint").textContent = apHint;
+  $("#setOutHint").textContent = "Currently saving to " + (s.effective_out || "…");
+  // Keep the footer path in step with the folder setting.
+  const op = $("#outPath"); if (op) op.textContent = s.effective_out || op.textContent;
+}
+function markSaved(msg, bad=false){
+  const el = $("#setSaved");
+  el.textContent = msg;
+  el.classList.toggle("bad", bad);
+  clearTimeout(markSaved._t);
+  markSaved._t = setTimeout(() => { el.textContent = ""; el.classList.remove("bad"); }, 2400);
+}
+async function saveSettings(patch){
+  try{
+    const r = await fetch("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(patch)});
+    const d = await r.json();
+    if (!d.ok){ markSaved(d.error || "Couldn't save that setting", true); return false; }
+    state.settings = d;
+    renderSettings();
+    renderFmtSeg();
+    refreshFiles();
+    markSaved("Saved");
+    return true;
+  }catch(e){ markSaved("Couldn't reach the app", true); return false; }
+}
+$$("#setSpotifyFmt button").forEach(b => b.addEventListener("click", () => saveSettings({spotify_format: b.dataset.f})));
+$$("#setAppleFmt button").forEach(b => b.addEventListener("click", () => saveSettings({apple_format: b.dataset.f})));
+$("#setAppleLossless").addEventListener("change", (e) => saveSettings({apple_lossless: e.target.checked}));
+$("#setKeepOriginal").addEventListener("change", (e) => saveSettings({keep_original_apple: e.target.checked}));
+$("#setOutSave").addEventListener("click", () => saveSettings({out_dir: $("#setOutDir").value.trim()}));
+$("#setOutDir").addEventListener("keydown", (e) => { if (e.key === "Enter"){ e.preventDefault(); $("#setOutSave").click(); } });
+$("#setReset").addEventListener("click", () => saveSettings({spotify_format:"original", apple_format:"wav", out_dir:"", apple_lossless:true, keep_original_apple:false}));
 
 // ---------------------------------------------------------------- status + quota polling
 let pollTimer = null;
@@ -1508,6 +1716,7 @@ $("#libRefresh").addEventListener("click", () => {
 
 // initial data
 applyService();
+loadSettings();
 refreshFiles();
 </script>
 </body>
