@@ -1745,9 +1745,9 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
         .and_then(|a| {
             let end = name[a + 1..].find(')')?;
             let cand = &name[a + 1..a + 1 + end];
-            let spotify = cand.len() == 22 && cand.chars().all(|c| c.is_ascii_alphanumeric());
-            let apple = !cand.is_empty() && cand.len() <= 20 && cand.chars().all(|c| c.is_ascii_digit());
-            if spotify || apple {
+            let alnum = cand.len() == 22 && cand.chars().all(|c| c.is_ascii_alphanumeric());
+            let numeric = !cand.is_empty() && cand.len() <= 20 && cand.chars().all(|c| c.is_ascii_digit());
+            if alnum || numeric {
                 Some(cand.to_string())
             } else {
                 None
