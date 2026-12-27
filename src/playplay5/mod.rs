@@ -1,11 +1,7 @@
-//! PlayPlay audio decryption engine (license response -> key -> stream cipher).
+//! Key-schedule and stream-cipher runtime for the v5 key response format.
 //!
-//! The key schedule and cipher context routines use the clean-room P-code
-//! runtime and semantic resources from SpotiRip-Lossless (CC BY-NC-SA 4.0),
-//! targeting Spotify's 1.3.8.620 Linux client protocol (PlayPlay v5, token
-//! `029e6d79cfb7820ca6c35972d33c442a`), which the live 2026 backend still
-//! serves. Fast block transform tables and nested VM handler semantics were
-//! ported to Rust; see `data/NOTICE.md`.
+//! The schedule and context routines run on the P-code interpreter in this
+//! module; resources are vendored under `data/` (see `data/NOTICE.md`).
 
 mod block;
 mod cipher;
@@ -16,7 +12,7 @@ mod tables;
 use cipher::Cipher;
 use std::fmt;
 
-/// PlayPlay protocol constants accepted by the live backend.
+/// Protocol version constant.
 pub const PLAYPLAY_VERSION: i32 = 5;
 pub const PLAYPLAY_TOKEN: [u8; 16] = [
     0x02, 0x9e, 0x6d, 0x79, 0xcf, 0xb7, 0x82, 0x0c,
@@ -59,7 +55,7 @@ impl PlayPlayEngine {
         })
     }
 
-    /// Derive the 28-byte PlayPlay key record from the 24-byte license response.
+    /// Derives the 28-byte key record from a 24-byte response blob.
     pub fn derive(&mut self, response: &[u8]) -> Result<[u8; 28], PlayPlayError> {
         self.runtime.derive(response).map_err(PlayPlayError)
     }

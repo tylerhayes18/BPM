@@ -1,7 +1,7 @@
 #!/bin/zsh
 # One-shot installer for SpotiSnatch on Apple Silicon / Intel Macs.
-# Downloads the latest prebuilt build from GitHub and puts the app on your Desktop.
-# No Rust, no Xcode, nothing else to install.
+# Downloads the latest prebuilt build from GitHub and installs the app.
+# No Rust or Xcode required.
 #
 #   curl -fsSL https://raw.githubusercontent.com/tylerhayes18/SpotiSnatch/main/scripts/install-mac.sh | zsh
 #
@@ -59,7 +59,7 @@ if [[ -d /Applications/SpotiSnatch.app ]]; then
   # ~/.local/bin, so it is already up to date; don't add a second copy.
   APP=/Applications/SpotiSnatch.app
 elif [[ -n "$APP_TAR" ]]; then
-  echo "→ Installing SpotiSnatch.app on your Desktop…"
+  echo "→ Installing SpotiSnatch.app…"
   curl -fsSL "$APP_TAR" -o "$TMP/app.tar.gz"
   mkdir -p "$HOME/Desktop"
   rm -rf "$APP"
@@ -67,7 +67,7 @@ elif [[ -n "$APP_TAR" ]]; then
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
   echo "✓ $APP"
 else
-  # Build the tiny launcher locally if the release didn't ship one.
+  # Build the launcher locally if the release didn't ship one.
   if command -v swiftc >/dev/null 2>&1; then
     echo "→ Building the desktop launcher…"
     cat > "$TMP/launcher.swift" <<'SWIFT'
@@ -130,14 +130,13 @@ PLIST
   fi
 fi
 
-# Apple Music support: installs the small Python bridge the first time, if a
-# Python interpreter is already on the machine. Otherwise the app does it on
-# first use of the Apple Music tab.
+# Source B runtime: provision the Python worker once if an interpreter is
+# available. Otherwise the app provisions it on first use.
 if command -v uv >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
-  echo "→ Preparing Apple Music support (one-time, about 70 MB)…"
+  echo "→ Preparing the auxiliary Python runtime (one-time, about 70 MB)…"
   "$BIN" setup-apple 2>&1 | tail -1 || true
 fi
 
 echo
-echo "Done. Opening SpotiSnatch — sign in with your Spotify account when the browser asks."
+echo "Done. Opening SpotiSnatch."
 open "$APP" 2>/dev/null || open "http://127.0.0.1:7891/" 2>/dev/null || true

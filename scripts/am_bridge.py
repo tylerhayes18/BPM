@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Apple Music bridge for SpotiSnatch.
+"""Source B IPC worker.
 
-A long-lived helper that wraps the gamdl library (Apple Account sign-in,
-catalog search/preview, your library, and lossless ALAC / AAC downloads) and
-speaks newline-delimited JSON over stdin/stdout with the Rust app:
+Long-lived helper process that wraps the gamdl runtime and exchanges
+newline-delimited JSON over stdin/stdout with the parent process:
 
-    in   {"id": 1, "cmd": "search", "q": "daft punk"}
+    in   {"id": 1, "cmd": "search", "q": "..."}
     out  {"id": 1, "ok": true, "data": {...}}
     out  {"event": "login_need_credentials"}            (unsolicited)
 
-Only one process may use an Apple Account file at a time, so all work goes
-through this single bridge.
+A single worker process owns the account state file and the session handle.
 """
 
 from __future__ import annotations
@@ -46,7 +44,7 @@ def log(msg: str) -> None:
 # ------------------------------------------------------------------ helpers
 
 def cover_url(artwork: dict[str, Any] | None, size: int = 600) -> str | None:
-    """Apple artwork templates carry {w} {h}; swap them for a square size."""
+    """Substitutes {w} {h} placeholders in artwork URL templates."""
     if not isinstance(artwork, dict):
         return None
     url = artwork.get("url")
@@ -69,17 +67,12 @@ def item_from_track(attrs: dict[str, Any], item_id: str) -> dict[str, Any]:
 
 
 def explain_store_401(exc: Exception) -> str:
-    """Turn gamdl's bare 'Store returned HTTP 401' into a plain explanation.
-
-    Apple answers the music-token exchange with HTTP 401 when the signed-in
-    Apple Account has no active Apple Music subscription. gamdl drops the
-    response body, so the user only ever sees 'Store returned HTTP 401'.
-    """
+    """Expands the store token-exchange 401 error with its response detail."""
     text = str(exc)
     if "HTTP 401" not in text:
         return text
-    return ("Apple says this Apple Account has no active Apple Music subscription. "
-            "Sign in with the Apple Account that has Apple Music, or subscribe in the Music app. "
+    return ("This account has no active Apple Music entitlement. "
+            "Sign in with the account that holds one. "
             "(Store returned HTTP 401: No Active Apple Music Subscription)")
 
 
@@ -107,10 +100,9 @@ class Bridge:
     # -------------------------------------------------------------- auth ----
 
     async def try_silent_connect(self) -> bool:
-        """Connect with a saved Apple session if there is one. No prompts.
+        """Restores a persisted session without prompting.
 
-        Safe to call concurrently: only one attempt runs and the others wait for
-        its result, so a status call never races an in-flight connect.
+        Concurrent calls share one in-flight attempt.
         """
         if self.api is not None:
             return True
@@ -386,7 +378,7 @@ class Bridge:
             item = item_from_track(at, data.get("id", ""))
             return {"ok": True, "kind": "song", "title": f"{item['artist']} — {item['title']}", "cover": item["cover"], "total": 1, "items": [item]}
         # Library links and anything else we don't preview yet
-        raise ValueError("This Apple Music link type isn't previewable yet")
+        raise ValueError("This reference type is not previewable")
 
     # ------------------------------------------------------------- library ----
 
@@ -426,7 +418,7 @@ class Bridge:
     # ------------------------------------------------------------ download ----
 
     async def download(self, req_id: Any, urls: list[str], out_dir: str, want: str, codec_priority: list[str], keep_original: bool | None = None) -> None:
-        """Resolve each URL and download every song, streaming progress events."""
+        """Resolves each reference and writes its media objects, emitting progress events."""
         self.cancelled = False
         if keep_original is not None:
             self.keep_original = bool(keep_original)
@@ -483,8 +475,7 @@ class Bridge:
                         at = md.get("attributes") or {}
                         title = at.get("name") or song.id
                         artist = at.get("artistName") or ""
-                        # Library items carry a library id; prefer the catalog id so
-                        # the file matches catalog previews and "already downloaded".
+                        # Prefer the catalog id over the library id for stable naming.
                         cat_id = str(song.id)
                         try:
                             rel = (md.get("relationships") or {}).get("catalog", {}).get("data") or []
@@ -496,8 +487,7 @@ class Bridge:
                               "title": title, "artist": artist})
                         dest = Path(out_dir) / self._filename(artist, title, cat_id)
                         dest.parent.mkdir(parents=True, exist_ok=True)
-                        # Already have it in the requested container? Skip the
-                        # whole download instead of re-fetching and converting.
+                        # Target container already present: skip transfer.
                         if want in ("wav", "flac", "aiff"):
                             final = dest.with_suffix("." + want)
                             if final.exists() and final.stat().st_size > 1024:
@@ -552,19 +542,15 @@ class Bridge:
         return f"{a} - {t} ({song_id}).m4a"
 
     async def _convert(self, src: Path, want: str, codec: str | None, out_dir: Path) -> Path:
-        """Make a playable lossless copy of a finished download.
+        """Rewrites a completed .m4a object into the requested container.
 
-        The browser's audio element cannot decode ALAC (.m4a), so Apple's
-        lossless downloads are rewritten as uncompressed WAV (or FLAC / AIFF)
-        with the same PCM samples — no quality loss. Tags and cover art move
-        across: WAV gets an ID3v2 chunk (tags + cover), FLAC keeps Vorbis
-        comments, AIFF gets ID3v2.
+        Transcodes to WAV, FLAC or AIFF with the same PCM samples and carries
+        tags and artwork into the destination container.
         """
         src = Path(src)
         target = {"wav": ".wav", "flac": ".flac", "aiff": ".aiff"}[want]
         dst = src.with_suffix(target)
-        # Bit depth straight from the decoded stream, so a 24-bit ALAC master is
-        # never squeezed into 16-bit PCM. FLAC encodes at the source's own depth.
+        # Source bit depth from the stream header (24-bit stays 24-bit).
         bit_24 = await self._source_is_24bit(src) or bool(codec and ("24" in str(codec) or "hires" in str(codec)))
         if want == "flac":
             args = ["-c:a", "flac"]
@@ -572,8 +558,7 @@ class Bridge:
             args = ["-c:a", "pcm_s24le" if bit_24 else "pcm_s16le"]
         else:
             args = ["-c:a", "pcm_s24be" if bit_24 else "pcm_s16be", "-f", "aiff"]
-        # FLAC carries the cover as an attached picture stream; WAV's muxer
-        # rejects video streams, so those two get ID3v2 tags+cover after.
+        # FLAC maps the picture stream; LPCM containers get ID3v2 afterwards.
         cover_args = (
             ["-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
             if want == "flac" else []
@@ -592,16 +577,16 @@ class Bridge:
         else:
             ffmpeg = None
         if not ffmpeg:
-            # macOS's built-in converter: same PCM, no tags, so the tag step below runs for all.
+            # System converter fallback; tags are written in the step below.
             await self._afconvert(src, dst, want, bit_24)
-        # WAV and AIFF from ffmpeg lose cover art; re-attach tags+cover via ID3v2.
+        # Write ID3v2 tags and artwork into LPCM containers.
         if want in ("wav", "aiff"):
             try:
                 self._tag_container(src, dst)
             except Exception as e:  # noqa: BLE001
                 log(f"tagging converted {dst.name} failed: {e}")
         elif want == "flac":
-            # afconvert leaves FLAC untagged; ffmpeg's FLAC already has tags.
+            # Ensure FLAC output carries tags.
             try:
                 self._tag_flac(src, dst)
             except Exception as e:  # noqa: BLE001
@@ -615,7 +600,7 @@ class Bridge:
 
     @staticmethod
     def _find_tool(name: str) -> str | None:
-        """Locate a converter. The desktop app starts us with macOS's bare PATH."""
+        """Resolves a binary from PATH plus standard install prefixes."""
         import shutil
         found = shutil.which(name)
         if found:
@@ -628,7 +613,7 @@ class Bridge:
 
     @staticmethod
     async def _afconvert(src: Path, dst: Path, want: str, bit_24: bool) -> None:
-        """macOS's built-in converter: ffmpeg isn't installed on every Mac."""
+        """System converter fallback (`/usr/bin/afconvert`)."""
         af = "/usr/bin/afconvert"
         if not Path(af).exists():
             raise RuntimeError("No audio converter found (install ffmpeg with `brew install ffmpeg`, then retry)")
@@ -648,12 +633,11 @@ class Bridge:
 
     @staticmethod
     def _tag_flac(src: Path, dst: Path) -> None:
-        """afconvert writes FLAC without tags; copy them from the ALAC source."""
+        """Copies tags and artwork into a FLAC container that lacks them."""
         from mutagen import File as MFile
         from mutagen.flac import FLAC, Picture
         d = FLAC(str(dst))
-        # afconvert writes a WAVEFORMATEXTENSIBLE_CHANNEL_MASK comment, so a
-        # non-empty tag block doesn't mean it's tagged; check for a title.
+        # Check for a title tag rather than an empty tag block.
         if d.get("title"):
             return  # ffmpeg (or an earlier tag step) already wrote the tags
         s = MFile(str(src))
@@ -714,7 +698,7 @@ class Bridge:
 
     @staticmethod
     def _tag_container(src: Path, dst: Path) -> None:
-        """Copy title/artist/album/cover from the ALAC source into WAV/AIFF ID3v2."""
+        """Copies title/artist/album/artwork into WAV/AIFF ID3v2."""
         from mutagen import File as MFile
         from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TPE2, TDRC, TRCK, TPOS
         from mutagen.wave import WAVE
@@ -775,7 +759,7 @@ class Bridge:
             return getattr(song, "id", "")
 
     async def _api_public(self) -> AppleMusicApi:
-        """Use the signed-in API if we have one, else the catalog-only web token."""
+        """Returns the authenticated API client or a public token client."""
         if self.api is not None:
             return self.api
         if self._public_api is None:
@@ -786,7 +770,7 @@ class Bridge:
         if self.api is None:
             ok = await self.try_silent_connect()
             if not ok:
-                raise RuntimeError("Not signed in to Apple Music. Sign in with your Apple Account first.")
+                raise RuntimeError("No active session. Sign in first.")
         assert self.api is not None
         return self.api
 

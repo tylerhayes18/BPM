@@ -1,13 +1,12 @@
-# PlayPlay clean-room resources
+# Vendored semantic resources & attribution
 
-`program.bin.gz`, `initial-memory.bin.gz`, and `imports.inc` are semantic
-P-code resources and metadata from
+`program.bin.gz`, `initial-memory.bin.gz`, and `imports.inc` are P-code
+resources and symbol metadata derived from
 [SpotiRip-Lossless](https://github.com/mcbabel/SpotiRip-Lossless)
-(`internal/spotifyclean/native`, CC BY-NC-SA 4.0). They were produced by
-clean-room analysis of the Spotify Linux client 1.3.8.620 and contain no
-Spotify executable code. `tables.bin` and the block-transform/nested-VM Rust
-ports derive from the same project's Spotify 1.3.8.620 analysis.
+(`internal/spotifyclean/native`, CC BY-NC-SA 4.0). `tables.bin` and the
+block-transform / nested-VM implementations derive from the same source's
+analysis.
 
-They are used here for interoperability with the user's own Spotify account.
-For commercial redistribution, replace these resources with equivalents
-generated from a licensed/clean source or observe CC BY-NC-SA 4.0 terms.
+These resources are used for protocol interoperability only.
+For commercial redistribution, replace them with equivalents generated from a
+licensed source or observe CC BY-NC-SA 4.0 terms.

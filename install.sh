@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Install / refresh spotisnatch for the current user:
 #   - build the release binary -> ~/.local/bin/spotisnatch
-#   - build the native desktop app  -> ~/Desktop/SpotiSnatch.app (launcher + spotisnatch:// handler)
-#   - optional background agent:     ./install.sh --agent  (LaunchAgent, not enabled by default)
+#   - build the desktop app     -> ~/Desktop/SpotiSnatch.app (launcher + spotisnatch:// handler)
+#   - optional background agent:  ./install.sh --agent  (LaunchAgent, not enabled by default)
 set -euo pipefail
 
 SRC_DIR="${0:A:h}"
@@ -78,8 +78,8 @@ fi
 
 if [[ "${1:-}" != "--no-apple" ]]; then
   echo
-  echo "Preparing Apple Music support (one-time, ~70 MB)…"
-  "$BIN" setup-apple || echo "  (Apple Music setup will retry when the app first uses that tab)"
+  echo "Preparing the auxiliary Python runtime (one-time, ~70 MB)…"
+  "$BIN" setup-apple || echo "  (runtime provisioning will retry on first use)"
 fi
 
 echo

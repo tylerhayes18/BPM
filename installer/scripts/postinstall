@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs at the end of the installer (as root). $2 is the folder the app went to.
+# Installer post-install hook (root). $2 is the app destination directory.
 app="$2/SpotiSnatch.app"
 who=$(stat -f %Su /dev/console)
 [[ -z "$who" || "$who" == root ]] && exit 0

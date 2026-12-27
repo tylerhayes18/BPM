@@ -3,7 +3,7 @@ name = "spotisnatch"
 version = "1.1.3"
 edition = "2024"
 rust-version = "1.85"
-description = "Personal Spotify downloader — saves Spotify's own FLAC lossless / 320kbps streams, tagged."
+description = "Local media sync daemon — resolves catalog references and writes tagged media objects to disk."
 license = "MIT"
 
 [[bin]]

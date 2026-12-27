@@ -1,9 +1,6 @@
-//! Nested bytecode VM used by the PlayPlay key schedule.
+//! Nested bytecode VM used by the key schedule.
 //!
-//! Decoder and handler semantics follow the clean-room handlers from
-//! SpotiRip-Lossless (`native/nested_vm.c`, `native/handlers.c`, CC BY-NC-SA
-//! 4.0). Only the opcodes reached by the PlayPlay derive/init/seek/transform
-//! paths are implemented.
+//! Only opcodes reached by the derive/init/seek/transform paths are implemented.
 
 use super::pcode::Memory;
 

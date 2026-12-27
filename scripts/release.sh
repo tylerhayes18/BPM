@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Build everything a release needs, for the version in Cargo.toml:
-#   spotisnatch-macos-universal  the server, used by install-mac.sh and self-update
-#   SpotiSnatch.app.tar.gz       the launcher alone, used by install-mac.sh
-#   SpotiSnatch.pkg              the Mac installer, used by the download page
+# Build release artifacts for the version in Cargo.toml:
+#   spotisnatch-macos-universal  standalone binary (install-mac.sh, self-update)
+#   SpotiSnatch.app.tar.gz       launcher bundle archive
+#   SpotiSnatch.pkg              macOS installer package (download page)
 #
 #   scripts/release.sh                    build into target/dist
 #   scripts/release.sh --publish NOTES.md build, then tag and publish on GitHub

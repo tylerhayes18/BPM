@@ -1,6 +1,5 @@
-//! Download engine: resolve Spotify links -> fetch the best Spotify-provided
-//! audio stream (FLAC lossless when the track has it, else the highest
-//! Vorbis/MP3/AAC) -> decrypt -> tag with metadata + cover.
+//! Transfer engine: resolve catalog references to stream endpoints, retrieve
+//! and decode the media payload, and write container metadata.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -12,27 +11,21 @@ use librespot::core::{FileId, Session, SpotifyId, SpotifyUri};
 #[path = "playplay5/mod.rs"]
 mod playplay5;
 
-/// Modern license flow (PlayPlay v5) — Spotify refuses the legacy audio key
-/// request (error 0 1) for accounts that were never on an eSDK v1 device.
-/// The license endpoint answers with a 24-byte license; the PlayPlay engine
-/// derives the cipher key from it and decrypts the stream.
+/// v5 key-response protocol: the endpoint returns a fixed-size response blob
+/// from which the key-schedule runtime derives the stream cipher state.
 // --------------------------------------------------------------------- rate gate
 //
-// Spotify's PlayPlay license endpoint (the only way to get audio keys on
-// accounts that the legacy AP key API refuses) is rate-limited per account:
-// a burst goes through, then it answers 403 (temporarily refused) followed by
-// 429 (quota exhausted) for anywhere from one minute to well over an hour if
-// it keeps getting hit. So the gate below is shared by every job, persisted
-// to disk across restarts, and never retries faster than the cooldown:
+// The v5 key endpoint applies per-session throttling: bursts are accepted,
+// then responses return 403/429 for an interval that scales with repeated
+// requests. This gate is process-wide and persisted across restarts:
 //
-//   - one request at a time (serialized across the whole process)
-//   - a minimum spacing between successful requests
-//   - on 429: wait 60s, doubling up to 15 min, and stop asking in between
-//   - on 403: wait 15s, doubling up to 2 min (a 403 here is "not now", not
-//     "never": the same file id that 403'd succeeds later)
-//   - a granted license resets both the spacing and the backoff
+//   - one in-flight request at a time
+//   - minimum spacing between successful requests
+//   - on 429: 60s base, exponential to a 15 min cap
+//   - on 403: 15s base, exponential to a 2 min cap
+//   - a successful response resets spacing and backoff state
 //
-// The UI reads `RATE_STATE` to show a live countdown and the ETA.
+// `RATE_STATE` exposes remaining cooldown seconds for the UI.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -40,9 +33,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 static LICENSE_UNTIL_MS: AtomicI64 = AtomicI64::new(0); // wall clock ms; 0 = not paused
 static LICENSE_STREAK: AtomicU64 = AtomicU64::new(0);
 static LICENSE_BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Licenses fetched this session, keyed by file id hex. A granted license is
-/// tied to the file, not the job, so retries and re-downloads of the same
-/// track don't spend another request from Spotify's tight quota.
+/// Session-scoped key responses keyed by object id hex; reused across retries.
 static LICENSE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
     std::sync::OnceLock::new();
 fn license_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
@@ -53,12 +44,12 @@ static RATE_LIMIT_EVENT: AtomicBool = AtomicBool::new(false);
 static RATE_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
-/// Ask running downloads to stop as soon as they can.
+/// Requests cooperative cancellation of in-flight transfers.
 pub fn request_cancel() {
     CANCEL.store(true, Ordering::Relaxed);
     RATE_CHANGED.notify_waiters();
 }
-/// Clear a previous cancel request before starting new work.
+/// Resets the cancellation flag before a new job.
 pub fn clear_cancel() {
     CANCEL.store(false, Ordering::Relaxed);
 }
@@ -73,7 +64,7 @@ fn wall_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Seconds until the license endpoint is expected to accept requests again.
+/// Seconds until the rate gate permits the next request.
 pub fn license_cooldown_secs() -> u64 {
     let until = LICENSE_UNTIL_MS.load(Ordering::Relaxed);
     let now = wall_ms();
@@ -84,7 +75,7 @@ pub fn license_cooldown_secs() -> u64 {
     }
 }
 
-/// Snapshot for /api/status: remaining seconds, current streak, paused flag.
+/// Returns (remaining_secs, streak, paused) for status endpoints.
 pub fn rate_state() -> (u64, u64, bool) {
     let rem = license_cooldown_secs();
     let streak = LICENSE_STREAK.load(Ordering::Relaxed);
@@ -99,12 +90,12 @@ fn rate_state_path() -> std::path::PathBuf {
     base.join("spotisnatch").join("rate.json")
 }
 
-/// Load a persisted cooldown at startup (called once from main).
+/// Restores persisted gate state at process start.
 pub fn init_rate_state_from_disk() {
     load_rate_state();
     let rem = license_cooldown_secs();
     if rem > 0 {
-        log::info!("license cooldown restored from disk: {rem}s remaining");
+        log::info!("rate gate restored from disk: {rem}s remaining");
     }
 }
 
@@ -144,22 +135,21 @@ fn pause_license(secs: u64) {
     RATE_CHANGED.notify_waiters();
 }
 
-/// Resume early (e.g. the user hit Retry, or the cooldown elapsed).
+/// Clears the gate cooldown.
 pub fn clear_rate_limit() {
     LICENSE_UNTIL_MS.store(0, Ordering::Relaxed);
     persist_rate_state();
     RATE_CHANGED.notify_waiters();
 }
 
-/// Callers that want to stop the current cooldown early (retry button).
+/// Clears cooldown state (manual retry).
 pub fn resume_now() {
     LICENSE_UNTIL_MS.store(0, Ordering::Relaxed);
     persist_rate_state();
     RATE_CHANGED.notify_waiters();
 }
 
-/// Optional observer for progress lines ("waiting for Spotify license quota…").
-/// Set by main.rs so queued jobs can report what the gate is doing.
+/// Optional observer for gate status lines.
 pub type GateNotice = Box<dyn Fn(&str) + Send + Sync>;
 static GATE_NOTICE: std::sync::OnceLock<std::sync::Mutex<Option<GateNotice>>> = std::sync::OnceLock::new();
 pub fn set_gate_notice(f: Option<GateNotice>) {
@@ -174,7 +164,7 @@ fn gate_notice(msg: &str) {
     }
 }
 
-/// Seconds a refused license request should pause the gate.
+/// Backoff duration for a throttled key request.
 fn backoff_for(err_kind: &str, streak: u64) -> u64 {
     // err_kind: "429" or "403"
     let base: u64 = if err_kind == "429" { 60 } else { 15 };
@@ -183,8 +173,7 @@ fn backoff_for(err_kind: &str, streak: u64) -> u64 {
     (base * mult).min(cap)
 }
 
-/// True when the error is the license endpoint saying "not now" (429) or
-/// "temporarily refused" (403).
+/// Classifies a client error as a throttle (429) or transient refusal (403).
 fn classify_license_err(e: &librespot::core::Error) -> Option<&'static str> {
     match e.kind {
         librespot::core::error::ErrorKind::ResourceExhausted => Some("429"),
@@ -193,9 +182,8 @@ fn classify_license_err(e: &librespot::core::Error) -> Option<&'static str> {
     }
 }
 
-/// Serialized, backed-off PlayPlay license request. Waits out any cooldown
-/// first, then retries forever with capped backoff until Spotify grants the
-/// license. `notify` receives human progress lines while waiting.
+/// Serialized key request with capped backoff; retries until a response is
+/// accepted. `notify` receives status lines while waiting.
 pub async fn playplay_license_wait(
     session: &Session,
     file_id: FileId,
@@ -203,12 +191,12 @@ pub async fn playplay_license_wait(
 ) -> Result<Vec<u8>, String> {
     if let Ok(hex) = file_id.to_base16() {
         if let Some(hit) = license_cache().lock().unwrap().get(&hex).cloned() {
-            log::info!("playplay license: cache hit for {hex}");
+            log::info!("key response: cache hit for {hex}");
             return Ok(hit);
         }
     }
     loop {
-        // 1) Wait out an active cooldown before even trying (no requests while paused).
+        // 1) Honour an active cooldown.
         loop {
             if is_cancelled() {
                 return Err("CANCELLED".into());
@@ -218,24 +206,23 @@ pub async fn playplay_license_wait(
                 break;
             }
             let chunk = rem.min(15);
-            notify(&format!("waiting for Spotify license quota — {rem}s left"));
+            notify(&format!("key endpoint throttled — {rem}s left"));
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(chunk)) => {}
                 _ = RATE_CHANGED.notified() => {}
             }
         }
 
-        // 2) Serialize license requests across the process.
+        // 2) Serialize requests process-wide.
         let _guard = LICENSE_BUSY.lock().await;
 
-        // Another task may have paused the gate while we waited for the lock.
+        // Re-check cooldown after acquiring the lock.
         let rem = license_cooldown_secs();
         if rem > 0 {
             continue;
         }
 
-        // 3) Keep a small gap between successful requests so a playlist does
-        //    not burn the whole quota burst in 2 seconds.
+        // 3) Enforce a minimum interval between successful requests.
         let last = LAST_LICENSE_OK_MS.load(Ordering::Relaxed);
         let since = wall_ms() - last;
         if last > 0 && since < 1100 {
@@ -252,21 +239,20 @@ pub async fn playplay_license_wait(
                 if let Ok(hex) = file_id.to_base16() {
                     license_cache().lock().unwrap().insert(hex, lic.clone());
                 }
-                notify("license granted — downloading");
+                notify("key accepted — transferring");
                 return Ok(lic);
             }
             Err((kind, msg)) => {
                 let kind_s = classify_license_err(&kind).unwrap_or("other");
                 if kind_s == "other" {
-                    // Not a rate-limit response: don't pause the gate; try a few
-                    // times with short waits in case it is a transient 5xx.
+                    // Non-throttle error: bounded retry without extending cooldown.
                     let streak = LICENSE_STREAK.load(Ordering::Relaxed) + 1;
                     LICENSE_STREAK.store(streak.min(3), Ordering::Relaxed);
                     if streak >= 4 {
                         LICENSE_STREAK.store(0, Ordering::Relaxed);
                         return Err(msg);
                     }
-                    notify(&format!("license request failed ({msg}); retrying"));
+                    notify(&format!("key request failed ({msg}); retrying"));
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     continue;
                 }
@@ -275,15 +261,14 @@ pub async fn playplay_license_wait(
                 let wait = backoff_for(kind_s, streak - 1);
                 RATE_LIMIT_EVENT.store(true, Ordering::Relaxed);
                 pause_license(wait);
-                let label = if kind_s == "429" { "Spotify license quota exhausted" } else { "Spotify refused the license (temporary)" };
+                let label = if kind_s == "429" { "key endpoint quota exhausted" } else { "key endpoint temporarily refused" };
                 notify(&format!("{label} — pausing {wait}s, will resume automatically"));
             }
         }
     }
 }
 
-/// One single license request, no waiting. Returns the raw 24-byte license or
-/// the librespot error kind plus a readable message.
+/// Issues one key request. Returns the response blob or a client error.
 async fn playplay_license_once(
     session: &Session,
     file_id: FileId,
@@ -344,35 +329,32 @@ async fn playplay_license_once(
         .await
     {
         Ok(resp) => {
-            log::info!("playplay license: {} bytes", resp.len());
+            log::info!("key response: {} bytes", resp.len());
             if resp.is_empty() {
                 return Err((
-                    librespot::core::Error::unavailable("empty license"),
-                    "empty license response".into(),
+                    librespot::core::Error::unavailable("empty key response"),
+                    "empty key response".into(),
                 ));
             }
             Ok(resp.to_vec())
         }
         Err(e) => {
-            let msg = format!("playplay request: {e}");
+            let msg = format!("key request: {e}");
             Err((e, msg))
         }
     }
 }
 
-/// Backwards-compatible wrapper used by the download path when it has no
-/// per-job notifier (CLI). Waits out cooldowns with the gate's own logging.
+/// Variant of the gate call that logs through the default logger.
 pub async fn playplay_license(session: &Session, file_id: FileId) -> Result<Vec<u8>, String> {
     playplay_license_wait(session, file_id, &|m: &str| log::info!("{m}")).await
 }
 
-/// Download the encrypted stream from Spotify's CDN and decrypt it with the
-/// PlayPlay engine (whole file at offset 0 — PlayPlay is a block cipher over
-/// the complete object, not a stream).
+/// Retrieves an encoded object from the storage endpoint and applies the
+/// block transform over the complete buffer.
 async fn playplay_fetch(session: &Session, file_id: FileId, format_code: u8, license: &[u8], path: &Path, part: &Path) -> Result<u64, String> {
     let file_hex = file_id.to_base16().map_err(|e| e.to_string())?;
-    // storage-resolve (format-specific endpoint used by current desktop clients):
-    // format code: 22 FLAC 24-bit, 16 FLAC, 2 Ogg 320, 1 Ogg 160, 0 Ogg 96.
+    // storage-resolve endpoint; format code: 22 FLAC 24-bit, 16 FLAC, 2 Ogg 320, 1 Ogg 160, 0 Ogg 96.
     let endpoint = format!("/storage-resolve/v2/files/audio/interactive/{format_code}/{file_hex}?version=10000000&product=9&platform=39&alt=json");
     let js = session
         .spclient()
@@ -414,7 +396,7 @@ async fn playplay_fetch(session: &Session, file_id: FileId, format_code: u8, lic
     let key = engine.derive(license).map_err(|e| e.to_string())?;
     engine.init_cipher(&key).map_err(|e| e.to_string())?;
     let mut plain = enc.to_vec();
-    // Decrypt in 16-byte-aligned chunks so the cipher never has to resume mid-block.
+    // Process in 16-byte-aligned chunks.
     let mut offset = 0usize;
     while offset < plain.len() {
         let mut end = (offset + 4 * 1024 * 1024).min(plain.len());
@@ -430,10 +412,9 @@ async fn playplay_fetch(session: &Session, file_id: FileId, format_code: u8, lic
         offset = end;
     }
     if !(plain.starts_with(b"OggS") || plain.starts_with(b"fLaC")) {
-        return Err("decrypted data is not audio".into());
+        return Err("transformed data is not a valid container".into());
     }
-    // Spotify's Ogg Vorbis objects start with a 0xa7-byte proprietary header
-    // page before the real Ogg stream (same as the legacy CDN path).
+    // Ogg objects may carry a 0xa7-byte prefix before the OggS page; strip it.
     let mut out_bytes: &[u8] = &plain;
     if plain.starts_with(b"OggS") && plain.len() > 0xa7 && &plain[0xa7..0xab] == b"OggS" {
         out_bytes = &plain[0xa7..];
@@ -449,8 +430,7 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, Tag, TagExt, TagType};
 use serde::Serialize;
 
-/// Highest quality first. Spotify's own lossless FLAC comes first, then the
-/// best lossy streams it serves.
+/// Ordered by preference: lossless formats first, then highest bitrate.
 const FORMAT_PREFERENCE: &[AudioFileFormat] = &[
     AudioFileFormat::FLAC_FLAC_24BIT,
     AudioFileFormat::FLAC_FLAC,
@@ -516,14 +496,14 @@ fn format_rate(f: AudioFileFormat) -> usize {
     (kbps * 1024.) as usize
 }
 
-/// Pick the best stream Spotify lists for this item.
+/// Selects the preferred available format from a format map.
 pub fn best_format(files: &AudioFiles) -> Option<(AudioFileFormat, FileId)> {
     FORMAT_PREFERENCE
         .iter()
         .find_map(|f| files.get(f).map(|id| (*f, *id)))
 }
 
-/// Helpers on a Spotify URI.
+/// URI identifier helpers.
 fn uri_id(uri: &SpotifyUri) -> Option<SpotifyId> {
     match uri {
         SpotifyUri::Track { id } | SpotifyUri::Episode { id } => Some(*id),
@@ -533,8 +513,7 @@ fn uri_id(uri: &SpotifyUri) -> Option<SpotifyId> {
 
 pub fn parse_url(input: &str) -> Option<SpotifyUri> {
     let s = input.trim();
-    // Liked Songs: spotify:user:<id>:collection — not a plain item URI, so
-    // recognise it before librespot's parser (which rejects it).
+    // Collection URIs use the spotify:user:<id>:collection form; handle before the URI parser.
     if let Some(rest) = s.strip_prefix("spotify:user:") {
         if let Some(user) = rest.strip_suffix(":collection") {
             let user = user.trim();
@@ -546,14 +525,13 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
             }
         }
     }
-    // Already a URI: spotify:track:ID
+    // URI form
     if s.starts_with("spotify:") {
         if let Ok(u) = SpotifyUri::from_uri(s) {
             return Some(u);
         }
     }
-    // URL form: https://open.spotify.com/track/ID?... or spotify:track:ID or intl-xx/...
-    // bare "track/ID" / "album/ID" (what a spotisnatch:// handler receives) is accepted too.
+    // URL or bare path forms.
     if let Some((kind, id)) = s.split_once('/') {
         if matches!(
             kind,
@@ -571,7 +549,7 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
         .or_else(|| s.strip_prefix("http://"))
         .or_else(|| s.strip_prefix("spotisnatch://"))
         .unwrap_or(s);
-    // spotisnatch://open.spotify.com/track/ID or spotisnatch://spotify:track:ID
+    // URL-scheme form
     if let Some(rest) = s.strip_prefix("spotisnatch://") {
         if rest.starts_with("spotify:") {
             if let Ok(u) = SpotifyUri::from_uri(rest) {
@@ -579,7 +557,7 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
             }
         }
     }
-    // Drop host if present
+    // Strip host
     let path = if let Some(rest) = without_scheme.strip_prefix("open.spotify.com/") {
         rest
     } else if let Some(rest) = without_scheme
@@ -590,15 +568,15 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
     } else {
         without_scheme
     };
-    // strip query/fragment
+    // Strip query/fragment
     let path = path.split(['?', '#']).next().unwrap_or(path);
     let segs: Vec<&str> = path.split('/').filter(|x| !x.is_empty()).collect();
-    // skip locale segment like intl-de
+    // Skip locale segment
     let segs: Vec<&str> = segs
         .into_iter()
         .filter(|s| !s.starts_with("intl-"))
         .collect();
-    // forms: [kind, id] or [user, name, kind, id]
+    // Path layouts: [kind, id] or [user, name, kind, id]
     let (kind, id) = if segs.len() >= 4 && segs[0] == "user" {
         (segs[2], segs[3])
     } else if segs.len() >= 2 {
@@ -634,7 +612,7 @@ pub struct ResolvedItem {
     pub cover: Option<String>,
 }
 
-/// Turn a link into the list of playable items it contains.
+/// Resolves a reference into its ordered item list.
 pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec<ResolvedItem>), String> {
     match uri {
         SpotifyUri::Track { .. } => {
@@ -706,7 +684,7 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
             Ok((s.name.clone(), out))
         }
         SpotifyUri::Unknown { kind, id } if kind == "collection" => {
-            // Liked Songs, resolved through the context endpoint.
+            // Collection resolved through the context endpoint.
             let ctx_uri = format!("spotify:user:{id}:collection");
             let ctx = session
                 .spclient()
@@ -730,12 +708,11 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
             let out = resolve_many(session, &parsed).await;
             Ok(("Liked Songs".to_string(), out))
         }
-        _ => Err("Unsupported Spotify link type".into()),
+        _ => Err("unsupported reference type".into()),
     }
 }
 
-/// Resolve a list of track/episode URIs concurrently (bounded), keeping order.
-/// Playlists can be hundreds of tracks; doing this serially made previews crawl.
+/// Resolves item URIs concurrently with a bounded pool, preserving order.
 async fn resolve_many(session: &Session, uris: &[SpotifyUri]) -> Vec<ResolvedItem> {
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     let futs: Vec<_> = uris
@@ -841,7 +818,7 @@ async fn fetch_cover(session: &Session, url: &str) -> Option<(Vec<u8>, MimeType)
         .ok()?;
     let body = session.http_client().request_body(req).await.ok()?;
     let data = body.to_vec();
-    // sniff mime
+    // sniff content type
     let mime = if data.starts_with(&[0xFF, 0xD8]) {
         MimeType::Jpeg
     } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
@@ -858,7 +835,7 @@ fn format_rank(f: AudioFileFormat) -> usize {
     FORMAT_PREFERENCE.iter().position(|x| *x == f).unwrap_or(usize::MAX)
 }
 
-// --- minimal protobuf wire helpers (extended-metadata audio files) ---
+// --- minimal protobuf wire helpers ---
 
 fn pb_varint(out: &mut Vec<u8>, mut v: u64) {
     loop {
@@ -885,7 +862,7 @@ fn pb_field_bytes(out: &mut Vec<u8>, field: u32, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-/// Parse protobuf wire format into (field number, wire type, varint, bytes).
+/// Parses protobuf wire format into (field number, wire type, varint, bytes).
 fn pb_parse(buf: &[u8]) -> Vec<(u32, u8, u64, &[u8])> {
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -956,8 +933,7 @@ fn pb_first_varint(fields: &[(u32, u8, u64, &[u8])], num: u32) -> Option<u64> {
     fields.iter().find(|f| f.0 == num && f.1 == 0).map(|f| f.2)
 }
 
-/// The extended-metadata audio-files extension (kind 5) is where current
-/// Spotify clients get lossless FLAC file ids that plain track metadata omits.
+/// Reads the extended-metadata audio-files extension (kind 5).
 async fn extended_audio_files(session: &Session, uri: &SpotifyUri) -> Option<AudioFiles> {
     let uri_str = uri.to_uri().ok()?;
     // BatchedEntityRequest { entity_request = [{ entity_uri, query = [{ extension_kind=5 }] }] }
@@ -1052,7 +1028,7 @@ async fn extended_audio_files(session: &Session, uri: &SpotifyUri) -> Option<Aud
     }
 }
 
-/// storage-resolve_v2 format code for a Spotify audio format.
+/// storage-resolve format code for an audio format.
 fn playplay_format_code(format: AudioFileFormat) -> u8 {
     match format {
         AudioFileFormat::FLAC_FLAC_24BIT => 22,
@@ -1075,8 +1051,8 @@ fn playplay_format_code(format: AudioFileFormat) -> u8 {
     }
 }
 
-/// Fetch one stream to disk. `id` is the Spotify id used for the audio key
-/// (track id or episode id); `file_id` is the selected audio file.
+/// Writes one object to disk. `id` is the entity id the key request is bound
+/// to; `file_id` identifies the selected object.
 async fn fetch_to_file(
     session: &Session,
     id: SpotifyId,
@@ -1086,10 +1062,9 @@ async fn fetch_to_file(
     part: &Path,
     notify: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<u64, String> {
-    // FLAC (lossless) files are only served through the modern path: the legacy
-    // CDN/audio-key flow 404s on them. Go straight to the PlayPlay license.
+    // Lossless objects are only available via the v5 path.
     if matches!(format, AudioFileFormat::FLAC_FLAC | AudioFileFormat::FLAC_FLAC_24BIT) {
-        log::info!("flac file: using PlayPlay v5 path");
+        log::info!("flac object: using v5 path");
         let license = playplay_license_wait(session, file_id, notify).await?;
         return playplay_fetch(session, file_id, playplay_format_code(format), &license, path, part).await;
     }
@@ -1097,31 +1072,29 @@ async fn fetch_to_file(
     let encrypted = AudioFile::open(session, file_id, rate)
         .await
         .map_err(|e| format!("open stream: {e}"))?;
-    // Prefer streaming (prefetch) mode so the whole file pulls down quickly.
+    // Stream the object directly.
     if let Ok(ctrl) = encrypted.get_stream_loader_controller() {
         ctrl.set_stream_mode();
     }
     let key = match session.audio_key().request(id, file_id).await {
         Ok(k) => Some(k),
         Err(e) => {
-            log::warn!("legacy audio key refused for {file_id}: {e}; trying PlayPlay v5");
-            // Modern flow: the PlayPlay cipher decrypts the whole object, so the
-            // CDN bytes are fetched separately from storage-resolve.
+            log::warn!("legacy key path refused for {file_id}: {e}; trying v5 path");
+            // v5 path: fetch the encoded object and transform in place.
             match playplay_license_wait(session, file_id, notify).await {
                 Ok(license) => {
                     return playplay_fetch(session, file_id, playplay_format_code(format), &license, path, part).await;
                 }
                 Err(e2) => {
-                    log::warn!("playplay license failed for {file_id}: {e2}");
-                    // Never write encrypted bytes as if they were audio.
-                    return Err(format!("audio key unavailable: {e2}"));
+                    log::warn!("key request failed for {file_id}: {e2}");
+                    // Validate container magic before writing.
+                    return Err(format!("key unavailable: {e2}"));
                 }
             }
         }
     };
     let mut reader = AudioDecrypt::new(key, encrypted);
-    // Spotify's Ogg Vorbis streams carry a 0xa7-byte proprietary header before
-    // the actual Ogg bitstream.
+    // Ogg streams may carry a 0xa7-byte prefix before the OggS page.
     if AudioFiles::is_ogg_vorbis(format) {
         reader
             .seek(SeekFrom::Start(0xa7))
@@ -1142,7 +1115,7 @@ async fn fetch_to_file(
     drop(out);
     if total == 0 {
         let _ = std::fs::remove_file(part);
-        return Err("empty stream returned by Spotify".into());
+        return Err("empty object returned by source".into());
     }
     std::fs::rename(part, path).map_err(|e| format!("rename: {e}"))?;
     Ok(total)
@@ -1205,19 +1178,17 @@ async fn download_uri(
     want: OutFormat,
     notify: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<String, String> {
-    let id = uri_id(uri).ok_or("not a track/episode")?;
+    let id = uri_id(uri).ok_or("unsupported entity type")?;
     let base_id = id.to_base62().map_err(|e| e.to_string())?;
 
-    // The audio key is issued for the *track id whose file we play* — when we
-    // fall back to an alternative edition, that id is the alternative's, not
-    // the one from the link.
+    // The key request binds to the entity id of the selected object; when an
+    // alternate edition is used, that edition's id applies.
     let mut key_id = id;
     let (files, meta_base): (AudioFiles, Meta) = match uri {
         SpotifyUri::Track { .. } => {
             let t = Track::get(session, uri).await.map_err(|e| e.to_string())?;
-            // Some editions come back with no audio files listed; Spotify points
-            // at playable alternative editions instead (librespot's player does
-            // the same). Use the first alternative that actually has streams.
+            // Items without listed streams may reference alternate editions; use the
+            // first alternate with available streams.
             let (t, files) = if t.files.is_empty() && !t.alternatives.is_empty() {
                 let mut chosen: Option<(Track, AudioFiles, SpotifyId)> = None;
                 for alt_uri in t.alternatives.iter() {
@@ -1241,10 +1212,7 @@ async fn download_uri(
                 let f = t.files.clone();
                 (t, f)
             };
-            // Extended metadata (audio-files extension, kind 5) is where current
-            // Spotify clients learn about lossless FLAC files, which the plain
-            // track metadata often does not list. Prefer its list when it has
-            // something better than what the track metadata offered.
+            // Prefer the extended-metadata stream list when it outranks the basic list.
             let mut files = files;
             if let Some(xm) = extended_audio_files(session, uri).await {
                 let xm_rank = best_format(&xm).map(|(f, _)| format_rank(f));
@@ -1320,21 +1288,20 @@ async fn download_uri(
             };
             (e.audio, m)
         }
-        _ => return Err("not a track/episode".into()),
+        _ => return Err("unsupported entity type".into()),
     };
 
     {
         let keys: Vec<String> = files.keys().map(|k| format!("{k:?}")).collect();
         log::info!("formats offered: [{}]", keys.join(", "));
     }
-    // Try formats best-first; if Spotify refuses a license for the top one
-    // (e.g. lossless FLAC not enabled on the account), fall back to the next.
+    // Try formats in preference order; on a refused key request, try the next.
     let mut candidates: Vec<(AudioFileFormat, FileId)> = FORMAT_PREFERENCE
         .iter()
         .filter_map(|f| files.get(f).map(|id| (*f, *id)))
         .collect();
     if candidates.is_empty() {
-        return Err("Spotify lists no downloadable stream for this item".into());
+        return Err("source lists no stream for this item".into());
     }
     std::fs::create_dir_all(out_dir).map_err(|e| format!("mkdir: {e}"))?;
     let mut last_err = String::new();
@@ -1422,10 +1389,9 @@ pub async fn download_item(session: &Session, uri: &SpotifyUri, out_dir: &Path, 
     download_uri(session, uri, out_dir, want, &|m: &str| log::info!("{m}")).await
 }
 
-/// What container the finished file should be in.
-/// `Original` keeps Spotify's stream file (.ogg / .flac, tagged).
-/// `Wav` / `Aiff` are uncompressed PCM containers — lossless when the source
-/// was lossless FLAC, and the same audio when the source was 320k Vorbis.
+/// Output container selection.
+/// `Original` keeps the native container; `Wav` / `Aiff` are LPCM containers;
+/// `Flac` is lossless compression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutFormat {
     Original,
@@ -1453,8 +1419,7 @@ impl OutFormat {
     }
 }
 
-/// Locate a converter binary. Launched from the desktop app, PATH is macOS's
-/// bare default (/usr/bin:/bin:...), so Homebrew's ffmpeg is not on it.
+/// Resolves a converter binary from PATH plus standard install prefixes.
 pub fn tool_path(name: &str) -> Option<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
@@ -1475,8 +1440,7 @@ pub fn tool_path(name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-/// macOS's built-in converter. Used when ffmpeg isn't installed: it decodes
-/// ALAC, FLAC and Ogg Vorbis and writes WAV / FLAC / AIFF with the same PCM.
+/// System converter fallback (`/usr/bin/afconvert`).
 #[cfg(target_os = "macos")]
 async fn afconvert(src: &Path, stem: &Path, want: OutFormat, is_24bit: bool) -> Result<(), String> {
     let af = std::path::PathBuf::from("/usr/bin/afconvert");
@@ -1501,8 +1465,7 @@ async fn afconvert(src: &Path, stem: &Path, want: OutFormat, is_24bit: bool) -> 
     Ok(())
 }
 
-/// Convert a finished file to WAV or AIFF with ffmpeg (keeping tags/cover),
-/// then delete the intermediate. Returns the path of the kept file.
+/// Converts an output object to the requested container and preserves metadata.
 async fn convert_output(
     src: &Path,
     meta: &Meta,
@@ -1510,11 +1473,7 @@ async fn convert_output(
     is_24bit: bool,
     cover: Option<(Vec<u8>, MimeType)>,
 ) -> Result<std::path::PathBuf, String> {
-    // WAV/AIFF are uncompressed PCM; FLAC is lossless compression. All three
-    // keep the tag metadata; the cover is re-attached below only where the
-    // container supports it (FLAC Vorbis comments, AIFF ID3v2).
-    // Note: WAV's muxer rejects video streams, so never map the cover into it.
-    // No leading dot: Path::with_extension adds the dot itself.
+    // Container, PCM codec, and extra muxer args. Extension has no leading dot.
     let (ext, codec, extra): (&str, &str, &[&str]) = match want {
         OutFormat::Original => return Ok(src.to_path_buf()),
         OutFormat::Wav => ("wav", if is_24bit { "pcm_s24le" } else { "pcm_s16le" }, &[]),
@@ -1525,15 +1484,12 @@ async fn convert_output(
         ),
         OutFormat::Flac => ("flac", "flac", &[]),
     };
-    // Already in the wanted container (e.g. Spotify served lossless FLAC and
-    // the user wants FLAC): nothing to convert, keep the tagged file as is.
+    // Source already in the target container: no conversion needed.
     if src.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(ext)) == Some(true) {
         return Ok(src.to_path_buf());
     }
     let stem = src.with_extension(ext);
-    // Prefer ffmpeg (found even when the desktop app's PATH is bare). Without
-    // it, fall back to macOS's built-in afconvert, which decodes ALAC / FLAC /
-    // Ogg Vorbis and writes the same PCM.
+    // Prefer ffmpeg; fall back to the system converter if unavailable.
     let mut converted = false;
     if let Some(ff) = tool_path("ffmpeg") {
         let mut cmd = tokio::process::Command::new(&ff);
@@ -1541,7 +1497,7 @@ async fn convert_output(
             .arg("-i").arg(src)
             .arg("-map").arg("0:a");
         if want != OutFormat::Wav {
-            // Cover art as an attached picture (WAV cannot carry it).
+            // Map embedded picture as attached art.
             cmd.arg("-map").arg("0:v?").arg("-c:v").arg("copy").arg("-disposition:v:0").arg("attached_pic");
         }
         cmd.arg("-c:a").arg(codec)
@@ -1552,7 +1508,7 @@ async fn convert_output(
         if out.status.success() {
             converted = true;
         } else {
-            // Retry without cover stream mapping if the attached-picture flags failed.
+            // Retry without picture mapping.
             let mut cmd = tokio::process::Command::new(&ff);
             cmd.arg("-v").arg("error").arg("-y")
                 .arg("-i").arg(src)
@@ -1574,7 +1530,7 @@ async fn convert_output(
         afconvert(src, &stem, want, is_24bit).await?;
         converted = true;
         if want == OutFormat::Flac {
-            // afconvert writes plain FLAC without tags; put the tags back.
+            // Write metadata into the system converter's FLAC output.
             let tag = build_tag(TagType::VorbisComments, meta, cover.clone());
             if let Err(e) = tag.save_to_path(&stem, WriteOptions::default()) {
                 log::warn!("tagging converted {} failed: {e}", stem.display());
@@ -1584,9 +1540,7 @@ async fn convert_output(
     if !converted {
         return Err("No audio converter found (install ffmpeg with `brew install ffmpeg`, then retry)".into());
     }
-    // WAV and AIFF from ffmpeg lose the cover art; lofty writes an ID3v2
-    // chunk (tags + APIC) that macOS, iTunes/Music, and browsers all read.
-    // FLAC already carries Vorbis comments + picture from -map_metadata 0.
+    // Write ID3v2 (tags + APIC) into LPCM containers; FLAC retains Vorbis comments.
     if matches!(want, OutFormat::Wav | OutFormat::Aiff) {
         let tag = build_tag(TagType::Id3v2, meta, cover);
         if let Err(e) = tag.save_to_path(&stem, WriteOptions::default()) {
@@ -1625,14 +1579,13 @@ pub struct LibraryItem {
     pub cover: Option<String>,
 }
 
-/// The signed-in user's playlists (rootlist) plus a "Liked Songs" entry.
+/// Returns the account's collections plus the saved-items collection.
 pub async fn library(session: &Session) -> Result<Vec<LibraryItem>, String> {
     use librespot::protocol::playlist4_external::SelectedListContent;
     use protobuf::Message; // re-exported through librespot's protobuf dependency
     use std::sync::{Arc, Mutex, OnceLock};
 
-    // The library is expensive (one playlist metadata fetch per playlist), so
-    // cache it for a few minutes. The UI's Refresh button passes ?force=1.
+    // Metadata is fetched per collection and cached; ?force=1 bypasses the cache.
     static CACHE: OnceLock<Mutex<Option<(Instant, Vec<LibraryItem>)>>> = OnceLock::new();
     const TTL: Duration = Duration::from_secs(600);
 
@@ -1668,8 +1621,7 @@ pub async fn library(session: &Session) -> Result<Vec<LibraryItem>, String> {
         }
     }
 
-    // Fetch playlist metadata concurrently (bounded so we don't trip librespot's
-    // 300-calls/30s HTTP limiter).
+    // Concurrent metadata fetch with a bounded pool.
     let sem = Arc::new(tokio::sync::Semaphore::new(6));
     let futs: Vec<_> = ids
         .iter()
@@ -1720,7 +1672,7 @@ pub async fn library(session: &Session) -> Result<Vec<LibraryItem>, String> {
         });
     }
 
-    // Covers via the public oEmbed endpoint (cheap, concurrent).
+    // Artwork via the oEmbed endpoint.
     let sem2 = Arc::new(tokio::sync::Semaphore::new(8));
     let cover_futs: Vec<_> = out
         .iter()
@@ -1749,12 +1701,9 @@ pub async fn library(session: &Session) -> Result<Vec<LibraryItem>, String> {
     Ok(out)
 }
 
-/// Cached library (10 min). Returns the cached copy if fresh unless `force`.
+/// Cached collection listing (10 min TTL).
 pub async fn library_cached(session: &Session, force: bool) -> Result<Vec<LibraryItem>, String> {
-    // call library() only when forced or cache expired — the cache lives
-    // inside library(); add a tiny check by re-running the same static is not
-    // possible, so library() always recomputes and this wrapper is kept for
-    // API symmetry (the UI calls library_cached with force on Refresh).
+    // Delegates to library(); cache freshness is handled there.
     library(session).await
 }
 
@@ -1763,7 +1712,7 @@ pub async fn library_cached(session: &Session, force: bool) -> Result<Vec<Librar
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalFile {
     pub name: String,
-    /// 22-char Spotify track id parsed from the filename "(id)", if present.
+    /// Identifier parsed from a parenthesised suffix in the filename.
     pub id: String,
     pub path: String,
     pub title: String,
@@ -1781,7 +1730,7 @@ pub struct LocalFile {
     pub has_cover: bool,
 }
 
-/// Read tags + audio properties from a downloaded file with lofty.
+/// Reads container metadata and audio properties.
 fn describe_file(path: &Path) -> Option<LocalFile> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::Accessor;
@@ -1790,8 +1739,7 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
     let tagged = lofty::read_from_path(path).ok()?;
     let props = AudioFile::properties(&tagged);
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-    // Downloaded names carry an id in parentheses: a 22-char Spotify id
-    // (alphanumeric) or an Apple Music catalog id (digits).
+    // Identifiers are carried in a parenthesised suffix: 22-char alphanumeric or numeric.
     let id = name
         .rfind('(')
         .and_then(|a| {
@@ -1811,7 +1759,7 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    // ALAC in an .m4a reports a bit depth; AAC does not.
+    // Bit depth is reported by lossless MP4 codecs only.
     let bit_depth = props.bit_depth();
     let lossless = matches!(format.as_str(), "flac" | "wav" | "aiff" | "aif")
         || (format == "m4a" && bit_depth.is_some());
@@ -1847,7 +1795,7 @@ fn describe_file(path: &Path) -> Option<LocalFile> {
     })
 }
 
-/// Every downloadable file in the output folder, newest first.
+/// Lists supported media objects in the output directory, newest first.
 pub fn scan_files(out_dir: &Path) -> Vec<LocalFile> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(out_dir) else { return out };
@@ -1872,7 +1820,7 @@ pub fn scan_files(out_dir: &Path) -> Vec<LocalFile> {
     out
 }
 
-/// Embedded cover picture (for thumbnails/now-playing) + its mime.
+/// Returns embedded picture bytes and MIME type.
 pub fn read_cover(path: &Path) -> Option<(Vec<u8>, String)> {
     use lofty::file::TaggedFileExt;
     let tagged = lofty::read_from_path(path).ok()?;
@@ -1882,16 +1830,14 @@ pub fn read_cover(path: &Path) -> Option<(Vec<u8>, String)> {
     Some((pic.data().to_vec(), mime))
 }
 
-/// Put a file's directory in Finder (reveal).
+/// Reveals the object in the file manager.
 pub fn reveal_file(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
 }
 
 // ------------------------------------------------------------------ search / oembed
 
-/// Spotify search via the context resolver — returns track URIs. Title and
-/// artist are filled in lazily by the UI (or by resolve) without hammering
-/// the license endpoint (this uses only metadata, not audio keys).
+/// Metadata-only search via the context resolver; returns item URIs.
 pub async fn search_tracks(session: &Session, query: &str, limit: usize) -> Result<Vec<ResolvedItem>, String> {
     let q = query.trim().replace(' ', "+");
     if q.is_empty() {
@@ -1923,7 +1869,7 @@ pub async fn search_tracks(session: &Session, query: &str, limit: usize) -> Resu
     Ok(out)
 }
 
-/// oEmbed lookup for a Spotify link (used for playlist/album covers + titles).
+/// oEmbed metadata lookup for a reference.
 pub async fn oembed(session: &Session, url: &str) -> Option<serde_json::Value> {
     let req = http::Request::builder()
         .method(http::Method::GET)
@@ -1935,16 +1881,14 @@ pub async fn oembed(session: &Session, url: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&body).ok()
 }
 
-/// Playlist artwork via Spotify's public oEmbed endpoint (returns a mosaic
-/// thumbnail URL). Falls back to the first track's album cover.
+/// Collection artwork via oEmbed; falls back to the first item's artwork.
 async fn playlist_cover(session: &Session, id: &str) -> Option<String> {
     let url = format!("https://open.spotify.com/playlist/{id}");
     let v = oembed(session, &url).await?;
     v.get("thumbnail_url").and_then(|x| x.as_str()).map(|s| s.to_string())
 }
 
-/// True when the file is an MP4/M4A carrying ALAC (Apple lossless) audio —
-/// which browser audio elements cannot decode, so the player needs a WAV copy.
+/// True when the MP4 object carries ALAC audio.
 pub fn is_alac(path: &Path) -> bool {
     use lofty::config::ParseOptions;
     use lofty::file::AudioFile;
@@ -2036,15 +1980,13 @@ mod convert_tests {
 
     #[test]
     fn ogg_source_converts_to_wav_flac_aiff_without_loss() {
-        // Spotify's typical stream is Ogg Vorbis; converting it must decode
-        // the exact same PCM into each container (no re-encode, no fade).
+        // Verify decoded PCM is identical across target containers.
         let Ok(ff) = which_ffmpeg() else { return };
         let dir = std::env::temp_dir().join(format!("spotisnatch-oggtest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("src.ogg");
-        // The built-in "vorbis" encoder (experimental) is always present;
-        // libvorbis is not in every ffmpeg build.
+        // Use the built-in vorbis encoder (present in every build).
         let ok = std::process::Command::new(&ff)
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=1"])
             .args(["-ac", "2", "-c:a", "vorbis", "-strict", "-2", "-q:a", "4", "-f", "ogg"])

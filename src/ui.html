@@ -597,12 +597,12 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <button id="updateLater" class="btn small ghost">Later</button>
   </div>
 
-  <!-- DOWNLOAD VIEW -->
+  <!-- ACQUIRE VIEW -->
   <section class="view on" id="view-download">
     <section class="signin" id="signinCard" role="region" aria-label="Connect Spotify">
       <div class="big-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
       <h2 id="signinTitle">Connect your Spotify account</h2>
-      <p id="signinText">SpotiSnatch uses your own Spotify Premium account. Click below, approve in your browser, and you're set. It only takes a moment, and you only do it once.</p>
+      <p id="signinText">SpotiSnatch authenticates with your Spotify account. Click below, approve in your browser, and the session is stored locally. You only do this once.</p>
       <button id="signinCta" class="btn primary signin-cta">Sign in with Spotify</button>
       <p class="fine" id="signinFine">Your sign-in stays on this Mac in ~/.config/spotisnatch.</p>
     </section>
@@ -610,7 +610,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <section class="signin" id="appleSignin" role="region" aria-label="Connect Apple Music">
       <div class="big-mark"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg></div>
       <h2 id="amTitle">Connect your Apple Music account</h2>
-      <p id="amText">SpotiSnatch uses your own Apple Music subscription. Sign in with your Apple Account email and password. Apple may ask for a verification code.</p>
+      <p id="amText">SpotiSnatch authenticates with your Apple Account. Sign in with your email and password. Apple may ask for a verification code.</p>
       <div class="apple-form" id="amForm">
         <div class="frow">
           <input id="amEmail" type="email" placeholder="Apple Account email" autocomplete="username" spellcheck="false">
@@ -650,28 +650,28 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
           <button data-f="flac">FLAC</button>
           <button data-f="aiff">AIFF</button>
         </div>
-        <span class="meta-line"><kbd>⌘</kbd><kbd>↵</kbd> preview or download</span>
+        <span class="meta-line"><kbd>⌘</kbd><kbd>↵</kbd> preview or enqueue</span>
       </div>
     </div>
 
     <div class="banner" id="quotaBanner" role="status">
       <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
-      <div><b>Spotify is rate-limiting the audio license</b><br><span id="quotaText">Waiting to resume automatically…</span></div>
+      <div><b>Spotify is throttling the streaming endpoint</b><br><span id="quotaText">Waiting to resume automatically…</span></div>
       <div class="grow"></div>
       <button id="resumeBtn" class="btn small">Try now</button>
     </div>
 
     <div class="head" style="margin-bottom:8px">
-      <div><h2>Recent downloads</h2><p id="recentSub">From your Music folder</p></div>
+      <div><h2>Recent objects</h2><p id="recentSub">From your Music folder</p></div>
       <button class="linkbtn" id="openLib">See all in Library →</button>
     </div>
     <div class="cards" id="recentGrid"></div>
   </section>
 
-  <!-- LIBRARY VIEW -->
+  <!-- INDEX VIEW -->
   <section class="view" id="view-library">
     <div class="head">
-      <div><h2>Library</h2><p id="libSub">Everything you've downloaded</p></div>
+      <div><h2>Library</h2><p id="libSub">Local index</p></div>
       <div style="display:flex;gap:8px;align-items:center">
         <div class="seg" id="libFilter">
           <button data-k="all" class="on">All</button>
@@ -693,10 +693,10 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <div class="qlist" id="queueList"></div>
   </section>
 
-  <!-- SETTINGS VIEW -->
+  <!-- CONFIG VIEW -->
   <section class="view" id="view-settings">
     <div class="head">
-      <div><h2>Settings</h2><p>Defaults for every download. Saved on this Mac.</p></div>
+      <div><h2>Settings</h2><p>Defaults for this machine. Stored locally.</p></div>
     </div>
     <div class="set-card">
       <div class="set-h"><h3>Updates</h3><p>SpotiSnatch looks for a new release when you open or refresh this page, and every 10 minutes while it's running.</p></div>
@@ -711,9 +711,9 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     </div>
 
     <div class="set-card">
-      <div class="set-h"><h3>Download format</h3><p>Applied when you hit Download without picking a format in the bar on the main page.</p></div>
+      <div class="set-h"><h3>Output container</h3><p>Applied when no container is selected in the bar on the main page.</p></div>
       <div class="set-row">
-        <div class="set-label"><b>Spotify</b><span>Spotify's own streams are Ogg Vorbis 320k, or lossless FLAC when the release is licensed for it.</span></div>
+        <div class="set-label"><b>Spotify</b><span>Native stream containers: Ogg Vorbis 320k, or FLAC when the stream is offered.</span></div>
         <div class="seg" id="setSpotifyFmt" role="group" aria-label="Spotify default format">
           <button data-f="original">Original</button>
           <button data-f="wav">WAV</button>
@@ -723,7 +723,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       </div>
       <div class="set-hint" id="setSpotifyHint"></div>
       <div class="set-row">
-        <div class="set-label"><b>Apple Music</b><span>Apple sends lossless ALAC. WAV and FLAC are the same audio, re-wrapped so every player (including this one) can open it.</span></div>
+        <div class="set-label"><b>Apple Music</b><span>Source codec is ALAC. WAV and FLAC hold the same PCM samples re-packaged for broad player compatibility.</span></div>
         <div class="seg" id="setAppleFmt" role="group" aria-label="Apple Music default format">
           <button data-f="wav">WAV</button>
           <button data-f="flac">FLAC</button>
@@ -735,23 +735,23 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     </div>
 
     <div class="set-card">
-      <div class="set-h"><h3>Apple Music quality</h3><p>What to ask Apple for, and what to keep on disk.</p></div>
+      <div class="set-h"><h3>Source B codec</h3><p>Codec preference and retention policy.</p></div>
       <label class="set-toggle">
-        <span class="set-label"><b>Lossless when available</b><span>Prefer ALAC (lossless) over AAC 256k. Turn off to save space and download faster.</span></span>
+        <span class="set-label"><b>Lossless when available</b><span>Prefer lossless codec over AAC 256k. Turn off for smaller objects.</span></span>
         <input type="checkbox" id="setAppleLossless">
         <i class="sw" aria-hidden="true"></i>
       </label>
       <label class="set-toggle">
-        <span class="set-label"><b>Keep the original .m4a</b><span>Leave Apple's ALAC file next to the converted WAV/FLAC. Off for WAV, FLAC and AIFF, the original is removed after conversion.</span></span>
+        <span class="set-label"><b>Keep the original .m4a</b><span>Retain the source .m4a beside the converted container. When off, the source is removed after conversion.</span></span>
         <input type="checkbox" id="setKeepOriginal">
         <i class="sw" aria-hidden="true"></i>
       </label>
     </div>
 
     <div class="set-card">
-      <div class="set-h"><h3>Save location</h3><p>Where new downloads go. Files already saved elsewhere stay where they are.</p></div>
+      <div class="set-h"><h3>Output directory</h3><p>Destination for new objects. Existing files are not moved.</p></div>
       <div class="set-row">
-        <div class="set-label"><b>Folder</b><span>Leave empty for the default <code>~/Music/SpotiSnatch</code>. Accepts <code>~/</code>.</span></div>
+        <div class="set-label"><b>Directory</b><span>Leave empty for the default <code>~/Music/SpotiSnatch</code>. Accepts <code>~/</code>.</span></div>
         <div class="set-folder">
           <input id="setOutDir" type="text" placeholder="~/Music/SpotiSnatch" spellcheck="false" autocomplete="off">
           <button id="setOutSave" class="btn small">Save folder</button>
@@ -766,7 +766,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     </div>
   </section>
 
-  <!-- SPOTIFY LIBRARY + SEARCH RESULTS (shown inside download view via search) -->
+  <!-- CATALOG COLLECTIONS + SEARCH RESULTS -->
   <section class="view" id="view-playlists">
     <div class="head">
       <div><h2 id="plTitle">Your Spotify</h2><p id="plSub">Playlists and Liked Songs — click one to preview and download</p></div>
@@ -778,12 +778,12 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
   <div class="footer">
     <span>Saved to <code id="outPath">…</code></span>
     <span class="grow"></span>
-    <span>Files stay on this Mac. Personal use.</span>
+    <span>Files stay on this Mac.</span>
     <span>v<span id="verText">…</span></span>
   </div>
 </main>
 
-<!-- PLAYER -->
+<!-- TRANSPORT -->
 <div class="player" id="player">
   <img id="pArt" class="p-art" alt="">
   <div class="p-info"><b id="pTitle">—</b><span id="pArtist"></span></div>
@@ -832,11 +832,8 @@ const svg = {
 const state = {
   view: "download",
   service: localStorage.getItem("sf.service") === "apple" ? "apple" : "spotify",
-  // "default" follows the per-service format saved in Settings; a concrete
-  // value (original|wav|flac|aiff) is a one-off override for this session.
-  // Old builds stored "original" as the untouched default. Treat that (once)
-  // as "default" so the new Settings defaults actually take effect; a fresh
-  // pick of Original on the bar still overrides for the session.
+  // "default" resolves per-source container from config; a literal container
+  // id is a session-scoped override. Legacy stored "original" is migrated once.
   fmt: (function(){
     if (!localStorage.getItem("sf.fmtMigrated")){
       if (localStorage.getItem("sf.fmt") === "original") localStorage.removeItem("sf.fmt");
@@ -862,7 +859,7 @@ const state = {
   update: null,
 };
 
-// ---------------------------------------------------------------- service switch
+// ---------------------------------------------------------------- source switch
 function applyService(){
   const apple = state.service === "apple";
   document.documentElement.setAttribute("data-service", apple ? "apple" : "spotify");
@@ -871,14 +868,14 @@ function applyService(){
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  // Copy that names the service follows it.
+  // Labels follow the active source.
   $("#navPlaylists").textContent = apple ? "Your Apple Music" : "Your Spotify";
   $("#search").placeholder = apple ? "Search files or Apple Music…" : "Search files, playlists or Spotify…";
   $("#plTitle").textContent = apple ? "Your Apple Music" : "Your Spotify";
   $("#plSub").textContent = apple
     ? "Your Apple Music playlists and library songs — click one to preview and download"
     : "Playlists and Liked Songs — click one to preview and download";
-  // The paste-box hint.
+  // Input hint text.
   const ta = $("#links");
   ta.placeholder = apple
     ? "Song, album, playlist or artist. https://music.apple.com/us/album/…"
@@ -886,7 +883,7 @@ function applyService(){
   const now = $("#nowBtn");
   now.title = apple ? "Use the track playing in the Apple Music app" : "Use the track playing in the Spotify desktop app";
   now.lastChild.textContent = apple ? " Now playing (Music)" : " Now playing";
-  // Swap which sign-in card shows.
+  // Toggle which auth card is visible.
   state.library = null;
   renderFmtSeg();
   if (apple) loadAppleStatus(true);
@@ -912,31 +909,30 @@ function renderSigninCards(){
   const showForm = !am.setting_up && am.venv_ready;
   form.style.display = showForm ? "" : "none";
   if (!showForm){
-    title.textContent = "Setting up Apple Music";
-    text.textContent = am.setup_note || "Installing the Apple Music components (about 70 MB). This happens once.";
+    title.textContent = "Setting up runtime";
+    text.textContent = am.setup_note || "Installing the Python runtime (about 70 MB). This happens once.";
     return;
   }
   if (need2fa){
     title.textContent = "Two-factor authentication";
-    text.textContent = "Apple sent a verification code to your devices. Enter it below.";
+    text.textContent = "A verification code was sent to your devices. Enter it below.";
     emailWrap.style.display = "none"; passWrap.style.display = "none"; signBtn.style.display = "none";
     codeRow.style.display = "";
     $("#amErr").textContent = err;
   } else if (pending){
     title.textContent = "Signing in…";
-    text.textContent = "Talking to Apple. If Apple asks for a verification code, it will appear here.";
+    text.textContent = "Contacting the identity endpoint. If a verification code is requested, it appears here.";
     emailWrap.style.display = ""; passWrap.style.display = ""; signBtn.style.display = "";
     codeRow.style.display = "none";
     $("#amErr").textContent = err;
   } else {
     title.textContent = "Connect your Apple Music account";
     text.textContent = err && /subscription/i.test(err)
-      ? "That Apple Account doesn't have Apple Music. Sign in with the Apple Account that has an Apple Music subscription."
-      : "SpotiSnatch uses your own Apple Music subscription. Sign in with your Apple Account email and password. Apple may ask for a verification code.";
+      ? "That account isn't provisioned for Apple Music. Sign in with an account that has an active plan."
+      : "SpotiSnatch authenticates with your Apple Account. Sign in with your email and password. A verification code may be requested.";
     emailWrap.style.display = ""; passWrap.style.display = ""; signBtn.style.display = "";
     codeRow.style.display = "none";
-    // When the card heading already explains the subscription problem, keep
-    // the error line short instead of repeating the whole explanation.
+    // Keep the error line concise when the heading already states the cause.
     $("#amErr").textContent = /no active apple music subscription/i.test(err)
       ? "Signed in as the wrong Apple Account, or this account needs Apple Music."
       : err;
@@ -990,10 +986,7 @@ function setView(v){
 $$(".nav button").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
 $("#openLib").addEventListener("click", () => setView("library"));
 
-// ---------------------------------------------------------------- format seg
-// "Default" follows the format saved in Settings for the active service
-// (Spotify and Apple Music each have their own). Picking a concrete format
-// is a one-off override and is remembered until changed back to Default.
+// ---------------------------------------------------------------- container selector
 function fmtLabel(f){
   if (f === "original") return state.service === "apple" ? "Original .m4a" : "Original";
   return String(f || "").toUpperCase();
@@ -1014,7 +1007,7 @@ function renderFmtSeg(){
     }
     if (b.dataset.f === "original"){
       b.textContent = state.service === "apple" ? "Original .m4a" : "Original";
-      b.title = state.service === "apple" ? "Apple's original ALAC .m4a, untouched" : "Spotify's own file (.flac or .ogg), untouched";
+      b.title = state.service === "apple" ? "Native ALAC .m4a, untouched" : "Native container (.flac or .ogg), untouched";
     }
   });
 }
@@ -1028,7 +1021,7 @@ function renderFmtSeg(){
   });
 })();
 
-// ---------------------------------------------------------------- settings
+// ---------------------------------------------------------------- config
 const FMT_NAMES = { original: "Original", wav: "WAV", flac: "FLAC", aiff: "AIFF" };
 async function loadSettings(){
   try{
@@ -1045,26 +1038,26 @@ function renderSettings(){
   $$("#setAppleFmt button").forEach(b => b.classList.toggle("on", b.dataset.f === s.apple_format));
   $("#setAppleLossless").checked = !!s.apple_lossless;
   $("#setKeepOriginal").checked = !!s.keep_original_apple;
-  // "Keep the original" only matters when the Apple format converts the .m4a.
+  // Retain-source option applies only when the target container requires conversion.
   const converting = s.apple_format !== "original";
   $("#setKeepOriginal").disabled = !converting;
   $("#setOutDir").value = s.out_dir || "";
   $("#setOutDir").placeholder = "~/Music/SpotiSnatch";
   const appleFmtName = s.apple_format === "original" ? "the original .m4a" : FMT_NAMES[s.apple_format] || s.apple_format;
   const spHint = s.spotify_format === "original"
-    ? "Original keeps Spotify's own file: FLAC when Spotify has it for that track, otherwise Ogg Vorbis 320k. Nothing is re-encoded."
+    ? "Original keeps the native container: FLAC when the stream is offered, otherwise Ogg Vorbis 320k. No re-encoding."
     : s.spotify_format === "flac"
-      ? "FLAC is lossless compression. A Spotify FLAC stream is kept bit-for-bit; a 320k Vorbis stream is decoded and stored in FLAC without loss (still 320k of real detail, bigger file)."
-      : `${(s.spotify_format||"").toUpperCase()} is uncompressed PCM. A Spotify FLAC stream stays lossless; a 320k Vorbis stream is decoded and stored as-is (no quality added or lost), but the file is much bigger.`;
+      ? "FLAC is lossless compression. A FLAC stream is kept bit-for-bit; a 320k Vorbis stream is stored as FLAC without loss."
+      : `${(s.spotify_format||"").toUpperCase()} is uncompressed PCM. A FLAC stream stays lossless; a 320k Vorbis stream is decoded and stored unchanged at a larger size.`;
   $("#setSpotifyHint").textContent = spHint;
   const apHint = s.apple_format === "original"
-    ? "Apple's lossless ALAC .m4a. Smallest lossless file, but this app's player converts it to a temp WAV to play it."
+    ? "Native ALAC .m4a. Smallest lossless file; the player transcodes it to a cached WAV for playback."
     : s.apple_format === "flac"
-      ? "ALAC is decoded to the same PCM and saved as FLAC — bit-identical audio, smaller than WAV, cover art and tags embedded."
-      : `ALAC is decoded to the same PCM and saved as ${(s.apple_format||"").toUpperCase()} — bit-identical audio, tags and cover embedded.`;
+      ? "ALAC is decoded to the same PCM and saved as FLAC — bit-identical audio, smaller than WAV, artwork and tags embedded."
+      : `ALAC is decoded to the same PCM and saved as ${(s.apple_format||"").toUpperCase()} — bit-identical audio, tags and artwork embedded.`;
   $("#setAppleHint").textContent = apHint;
   $("#setOutHint").textContent = "Currently saving to " + (s.effective_out || "…");
-  // Keep the footer path in step with the folder setting.
+  // Sync footer with the resolved output directory.
   const op = $("#outPath"); if (op) op.textContent = s.effective_out || op.textContent;
 }
 function markSaved(msg, bad=false){
@@ -1095,8 +1088,8 @@ $("#setOutSave").addEventListener("click", () => saveSettings({out_dir: $("#setO
 $("#setOutDir").addEventListener("keydown", (e) => { if (e.key === "Enter"){ e.preventDefault(); $("#setOutSave").click(); } });
 $("#setReset").addEventListener("click", () => saveSettings({spotify_format:"original", apple_format:"wav", out_dir:"", apple_lossless:true, keep_original_apple:false}));
 
-// ---------------------------------------------------------------- updates
-// "Later" hides the banner for a day, and only for that version.
+// ---------------------------------------------------------------- version channel
+// Dismiss hides the notice for one release id.
 let updateLater = {};
 try{ updateLater = JSON.parse(localStorage.getItem("sf.updateLater") || "{}") || {}; }catch(e){}
 let updateChecking = false, updatingTo = "";
@@ -1132,14 +1125,14 @@ function renderUpdate(u){
   btn.classList.toggle("primary", avail);
   btn.disabled = updateChecking || !!updatingTo;
 }
-// On page load: a refresh looks for a new release too.
+// Page load also triggers a version check.
 async function refreshUpdate(){
   try{
     state.update = await (await fetch("/api/update/status")).json();
     renderUpdate(state.update);
   }catch(e){}
 }
-// Only looks. Installing is always a separate click.
+// Read-only check; applying is an explicit action.
 async function checkUpdateNow(){
   updateChecking = true;
   renderUpdate(state.update || {});
@@ -1156,9 +1149,8 @@ async function applyUpdate(){
     if (!d.ok){ toast(d.error || "Update failed", true); return; }
     updatingTo = d.version;
     renderUpdate(state.update || {});
-    // The installer stops the server, swaps the binary, and reopens the app.
-    // Poll until a different version answers, then reload into it. If the
-    // server is still the same version after a while, show the installer log.
+    // The installer restarts the service; poll until a new version responds,
+    // otherwise surface the installer log.
     const from = (state.update && state.update.current) || "";
     const t0 = Date.now();
     const timer = setInterval(async () => {
@@ -1169,7 +1161,7 @@ async function applyUpdate(){
           if (st.version && st.version !== from){ clearInterval(timer); location.reload(); return; }
         }
       }catch(e){}
-      // The download alone can take a minute, so only call it failed after three.
+      // Allow for slow transfer before reporting failure.
       if (Date.now() - t0 > 180000 && !applyUpdate._reported){
         applyUpdate._reported = true;
         updatingTo = "";
@@ -1194,7 +1186,7 @@ $("#setCheckUpdate").addEventListener("click", () => {
   if (u.update_available){ applyUpdate(); } else { checkUpdateNow(); }
 });
 
-// ---------------------------------------------------------------- status + quota polling
+// ---------------------------------------------------------------- status polling
 let pollTimer = null;
 async function poll(){
   try{
@@ -1229,7 +1221,7 @@ function applyStatus(s){
   else if (s.login === "pending"){ who.classList.add("pending"); txt.textContent = "Approve in browser…"; }
   else if (s.login && s.login.startsWith("error:")){ txt.textContent = "Sign in failed — retry"; }
   else { txt.textContent = "Sign in"; }
-  // First-run card: shown whenever there's no connected a Spotify account yet.
+  // First-run auth card: visible when no session is cached.
   const card = $("#signinCard");
   if (card){
     card.classList.toggle("on", state.service !== "apple" && !s.authed);
@@ -1244,7 +1236,7 @@ function applyStatus(s){
       t.textContent = "Sign-in didn't go through"; p.textContent = "Something stopped the sign-in: " + s.login.replace("error:","").trim();
       cta.textContent = "Try signing in again"; cta.disabled = false; fine.textContent = "You can retry as many times as you like.";
     } else {
-      t.textContent = "Connect your Spotify account"; p.textContent = "SpotiSnatch uses your own Spotify Premium account. Click below, approve in your browser, and you're set. It only takes a moment, and you only do it once.";
+      t.textContent = "Connect your Spotify account"; p.textContent = "SpotiSnatch authenticates with your Spotify account. Click below, approve in your browser, and the session is stored locally. You only do this once.";
       cta.textContent = "Sign in with Spotify"; cta.disabled = false; fine.textContent = "Your sign-in stays on this Mac in ~/.config/spotisnatch.";
     }
   }
@@ -1255,12 +1247,12 @@ function renderQuota(r){
   b.classList.add("on");
   const m = Math.floor(r.seconds/60), sec = r.seconds%60;
   const timed = m > 0 ? `${m}m ${String(sec).padStart(2,"0")}s` : `${sec}s`;
-  $("#quotaText").innerHTML = `Spotify's license endpoint is cooling down. Downloads resume by themselves in <span class="big">${timed}</span>${r.streak>1?` (attempt ${r.streak})`:""}.`;
+  $("#quotaText").innerHTML = `Spotify's key endpoint is rate-limited. Transfers resume automatically in <span class="big">${timed}</span>${r.streak>1?` (attempt ${r.streak})`:""}.`;
 }
 setInterval(poll, 1000);
 poll();
 
-// ---------------------------------------------------------------- apple music
+// ---------------------------------------------------------------- source B
 let lastStatus = null;
 function refreshChip(){
   if (!lastStatus) return;
@@ -1279,7 +1271,7 @@ async function loadAppleStatus(once){
     renderSigninCards();
     if (state.service === "apple") refreshChip();
     if (a.venv_ready && a.authed && state.service === "apple"){
-      // Signed in; the sign-in card hides and the library can load.
+      // Authenticated; auth card hidden, collections can be listed.
     }
     if (a.setting_up){
       if (!amStatusTimer) amStatusTimer = setInterval(() => loadAppleStatus(false), 1500);
@@ -1426,7 +1418,7 @@ async function loadAppleLibrary(force=false){
   finally { state.amLibraryLoading = false; }
 }
 
-// ---------------------------------------------------------------- files
+// ---------------------------------------------------------------- local index
 async function refreshFiles(){
   try{
     const d = await (await fetch("/api/files")).json();
@@ -1473,7 +1465,7 @@ function renderRecent(){
   $("#recentSub").textContent = state.files.length ? `${state.files.length} file${state.files.length===1?"":"s"} · ${state.files.filter(f=>f.lossless).length} lossless · from your Music folder` : "From your Music folder";
   if (!files.length){
     grid.className = "";
-    grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="eic">${svg.note}</div><b>Nothing downloaded yet</b>Paste a Spotify link above to start.</div>`;
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="eic">${svg.note}</div><b>No local objects yet</b>Paste a reference above to start.</div>`;
     return;
   }
   grid.className = "cards";
@@ -1503,7 +1495,7 @@ $("#revealFolder").addEventListener("click", () => {
   fetch("/api/reveal", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: state.files[0]?.path || ""})});
 });
 
-// ---------------------------------------------------------------- player
+// ---------------------------------------------------------------- transport
 const audio = $("#audio");
 let playList = [], playIdx = 0;
 function togglePlay(f){
@@ -1547,7 +1539,7 @@ $("#pSeek").addEventListener("input", () => { if (audio.duration) audio.currentT
 $("#pVol").addEventListener("input", () => { audio.volume = $("#pVol").value/100; audio.muted = false; });
 $("#pMute").addEventListener("click", () => { audio.muted = !audio.muted; });
 
-// ---------------------------------------------------------------- preview
+// ---------------------------------------------------------------- metadata view
 function iconFor(kind){
   if (kind === "liked") return svg.heart;
   if (kind === "artist") return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>`;
@@ -1627,12 +1619,12 @@ async function previewLink(link){
     $("#pvClose").addEventListener("click", closePreview);
     const dl = $("#pvDl");
     if (dl) dl.addEventListener("click", () => {
-      // Download only the tracks not already in the library.
+      // Enqueue only items absent from the local index.
       const todo = items.filter(x => !x.downloaded).map(x => x.uri);
       if (todo.length) enqueue(todo.join("\n"));
       closePreview();
     });
-    // Per-row download buttons
+    // Per-row enqueue buttons
     box.querySelectorAll(".pv-dl").forEach((btn) => {
       btn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
@@ -1652,7 +1644,7 @@ async function previewLink(link){
   }
 }
 
-// ---------------------------------------------------------------- enqueue
+// ---------------------------------------------------------------- queue submit
 async function enqueue(url, quiet=false){
   if (!url || !url.trim()) return;
   const r = await fetch("/api/download", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({url, format: state.fmt})});
@@ -1665,12 +1657,12 @@ $("#go").addEventListener("click", async () => {
   if (!text){ $("#links").focus(); return; }
   const tokens = text.split(/\s+/).filter(Boolean);
   if (tokens.length === 1){
-    // One link: open the preview so you can see what it is (and what you already have) before downloading.
+    // Single reference: open the metadata view first.
     previewLink(tokens[0]);
     $("#links").value = "";
     return;
   }
-  // Several links: queue them all directly.
+  // Multiple references: enqueue directly.
   await enqueue(text);
   $("#links").value = "";
 });
@@ -1681,7 +1673,7 @@ $("#nowBtn").addEventListener("click", async () => {
   if (state.service === "apple"){
     const d = await (await fetch("/api/apple/nowplaying")).json();
     if (d.ok){
-      // Apple's Music app doesn't expose a store link, so look the track up by name.
+      // No catalog URL available from the player; resolve by name.
       const q = [d.artist, d.title].filter(Boolean).join(" ");
       const r = await (await fetch("/api/apple/search?q=" + encodeURIComponent(q))).json();
       const hit = (r.songs || [])[0];
@@ -1702,13 +1694,12 @@ async function startSignIn(){
 $("#signinCta").addEventListener("click", startSignIn);
 $("#loginBtn").addEventListener("click", async () => {
   if (state.service === "apple"){
-    // Apple: scroll to the sign-in card, or offer to sign in again with
-    // another account if a broken session is saved.
+    // Scroll to the auth card, or offer re-authentication for a stale session.
     const am = state.am || {};
     if (!am.authed){
       setView("download");
       if (am.last_error){
-        // Signed into Apple with an account that has no Apple Music: re-show the form.
+        // Session lacks entitlement: re-show the auth form.
         await fetch("/api/apple/logout", {method:"POST"});
         loadAppleStatus(false);
         toast("Signed out — enter your Apple Account details to try another account");
@@ -1733,7 +1724,7 @@ $("#cancelBtn").addEventListener("click", async () => {
   toast("Stopping after the current request…");
 });
 
-// ---------------------------------------------------------------- queue rendering
+// ---------------------------------------------------------------- queue view
 function renderQueue(){
   const box = $("#queueList");
   const jobs = [...state.queue].reverse();
@@ -1767,7 +1758,7 @@ function renderQueue(){
   }
 }
 
-// ---------------------------------------------------------------- search
+// ---------------------------------------------------------------- lookup
 let searchTimer = null;
 $("#search").addEventListener("input", () => {
   clearTimeout(searchTimer);
@@ -1776,10 +1767,10 @@ $("#search").addEventListener("input", () => {
 });
 async function doSearch(q){
   if (!q){ setView(state.view === "search" ? "download" : state.view); return; }
-  // 1) local file results first (instant)
+  // 1) local index hits (sync)
   const local = state.files.filter(f => (f.title+" "+f.artist+" "+f.album).toLowerCase().includes(q.toLowerCase()));
   showSearchResults(q, local);
-  // 2) catalog results (async) from whichever service is active
+  // 2) remote catalog hits (async) for the active source
   if (state.service === "apple"){
     try{
       const d = await (await fetch("/api/apple/search?q=" + encodeURIComponent(q))).json();
@@ -1827,7 +1818,7 @@ function showSearchResults(q, local, remote, source="Spotify"){
   $$("#srRemote [data-uri]").forEach(b => b.addEventListener("click", () => previewLink(b.dataset.uri)));
 }
 
-// ---------------------------------------------------------------- spotify library
+// ---------------------------------------------------------------- collections
 async function loadSpotifyLibrary(force=false){
   if (state.libraryLoading) return;
   state.libraryLoading = true;
@@ -1860,7 +1851,7 @@ $("#libRefresh").addEventListener("click", () => {
   else { state.library = null; loadSpotifyLibrary(true); }
 });
 
-// initial data
+// bootstrap
 applyService();
 loadSettings();
 refreshUpdate();

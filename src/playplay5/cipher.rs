@@ -1,4 +1,4 @@
-//! Stateful PlayPlay stream cipher context.
+//! Stateful stream-cipher context.
 
 use super::block::block_transform;
 use super::pcode::PcodeRuntime;

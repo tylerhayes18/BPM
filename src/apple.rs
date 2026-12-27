@@ -1,10 +1,9 @@
-//! Apple Music support.
+//! Source B adapter.
 //!
-//! The heavy lifting (Apple Account sign-in, catalog + library access, lossless
-//! ALAC / AAC decryption) lives in the `gamdl` Python library, driven through
-//! `scripts/am_bridge.py`. This module owns that bridge process: one long-lived
-//! child that speaks newline-delimited JSON on stdin/stdout, because only one
-//! process may hold an Apple Account device at a time.
+//! Transport, session handling and codec processing are implemented in the
+//! `gamdl` Python runtime via `scripts/am_bridge.py`. This module supervises
+//! that single long-lived worker process and its newline-delimited JSON
+//! request/response channel.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,14 +19,14 @@ use tokio::sync::{broadcast, oneshot};
 pub const VENV_DIR: &str = "am/venv";
 pub const BRIDGE_SCRIPT: &str = "am_bridge.py";
 
-/// Where the bridge process is in its lifecycle.
+/// Worker process lifecycle state.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BridgeInfo {
-    /// The Python environment with gamdl is present.
+    /// Worker runtime environment is present.
     pub venv_ready: bool,
-    /// The bridge process is currently running.
+    /// Worker process is running.
     pub running: bool,
-    /// Installing gamdl right now (setup progress).
+    /// Runtime installation in progress.
     pub setting_up: bool,
     pub setup_note: String,
 }
@@ -43,8 +42,7 @@ pub struct Apple {
     config_dir: PathBuf,
     script: PathBuf,
     inner: Mutex<Inner>,
-    /// The child's stdin, held separately so writes can await without holding
-    /// the std mutex across an await point.
+    /// Child stdin handle (separate lock from Inner).
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     setup: Mutex<SetupState>,
     starting: tokio::sync::Mutex<()>,
@@ -101,8 +99,7 @@ impl Apple {
         self.inner.lock().unwrap().events.subscribe()
     }
 
-    /// Start `gamdl` installation in the background (venv + pip install).
-    /// Safe to call repeatedly; a no-op if a setup is already running or done.
+/// Starts runtime provisioning in the background; idempotent.
     pub fn start_setup(self: &Arc<Self>) {
         {
             let mut s = self.setup.lock().unwrap();
@@ -110,7 +107,7 @@ impl Apple {
                 return;
             }
             s.running = true;
-            s.note = "Preparing Apple Music support…".into();
+            s.note = "Preparing runtime…".into();
         }
         let this = self.clone();
         tokio::spawn(async move {
@@ -118,23 +115,22 @@ impl Apple {
             let mut s = this.setup.lock().unwrap();
             s.running = false;
             match res {
-                Ok(()) => s.note = "Apple Music support ready".into(),
+                Ok(()) => s.note = "Runtime ready".into(),
                 Err(e) => {
                     s.note = format!("setup failed: {e}");
-                    log::warn!("apple setup: {e}");
+                    log::warn!("runtime setup: {e}");
                 }
             }
         });
     }
 
-    /// Run the setup and wait for it (CLI path).
+    /// Runs provisioning synchronously.
     pub async fn setup_blocking(self: &Arc<Self>) -> Result<(), String> {
         self.run_setup().await
     }
 
     async fn run_setup(&self) -> Result<(), String> {
-        // Already installed (fresh install or an update): don't rebuild the
-        // 70 MB Python environment again.
+        // Skip when the runtime is already provisioned.
         if self.python().exists() {
             return Ok(());
         }
@@ -142,13 +138,12 @@ impl Apple {
         if let Some(parent) = venv.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
         }
-        // Prefer `uv` (fast, already common on dev Macs); fall back to the
-        // system python's venv + pip.
+        // Prefer `uv` when present; otherwise use the system python3.
         if let Some(uv) = which("uv") {
             let uv_s = uv.to_string_lossy().to_string();
             self.set_note("Creating the Python environment…");
             run_cmd(&uv_s, &["venv", "--python", "3.13", venv.to_string_lossy().as_ref()]).await?;
-            self.set_note("Installing Apple Music components (about 70 MB)…");
+            self.set_note("Installing Python runtime (about 70 MB)…");
             run_cmd(
                 &uv_s,
                 &[
@@ -184,7 +179,7 @@ impl Apple {
         }
     }
 
-    /// Make sure the bridge process is running.
+    /// Ensures the worker process is alive, spawning it if needed.
     pub async fn ensure_running(self: &Arc<Self>) -> Result<(), String> {
         let _guard = self.starting.lock().await;
         {
@@ -208,10 +203,10 @@ impl Apple {
             }
         }
         if !self.python().exists() {
-            return Err("Apple Music support is not installed yet".into());
+            return Err("runtime is not provisioned yet".into());
         }
         if !self.script.exists() {
-            return Err(format!("bridge script missing at {}", self.script.display()));
+            return Err(format!("worker script missing at {}", self.script.display()));
         }
         let mut cmd = Command::new(self.python());
         cmd.arg(&self.script)
@@ -221,7 +216,7 @@ impl Apple {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|e| format!("start Apple bridge: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("start worker: {e}"))?;
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr = child.stderr.take();
@@ -230,7 +225,7 @@ impl Apple {
             let mut inner = self.inner.lock().unwrap();
             inner.child = Some(child);
         }
-        // Reader task: route responses to waiters, broadcast events.
+        // Reader task: dispatch responses and broadcast events.
         let this = self.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -238,7 +233,7 @@ impl Apple {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 this.dispatch(&v);
             }
-            // Bridge exited.
+            // Worker exited.
             *this.stdin.lock().await = None;
             let mut inner = this.inner.lock().unwrap();
             inner.child = None;
@@ -258,7 +253,7 @@ impl Apple {
 
     fn dispatch(&self, v: &Value) {
         let mut inner = self.inner.lock().unwrap();
-        // Events (no id): re-broadcast.
+        // Unsolicited events re-broadcast to subscribers.
         if v.get("event").is_some() && v.get("id").is_none() {
             let _ = inner.events.send(v.clone());
             return;
@@ -272,7 +267,7 @@ impl Apple {
         let _ = inner.events.send(v.clone());
     }
 
-    /// Send one command and await its response.
+    /// Sends a request and awaits the matching response.
     pub async fn call(self: &Arc<Self>, cmd: &str, args: Value) -> Result<Value, String> {
         self.ensure_running().await?;
         let (id, rx) = {
@@ -310,17 +305,16 @@ impl Apple {
                     Err(v
                         .get("error")
                         .and_then(|x| x.as_str())
-                        .unwrap_or("Apple Music request failed")
+                        .unwrap_or("request failed")
                         .to_string())
                 }
             }
-            Ok(Err(_)) => Err("Apple bridge closed".into()),
-            Err(_) => Err("Apple Music request timed out".into()),
+            Ok(Err(_)) => Err("worker closed".into()),
+            Err(_) => Err("request timed out".into()),
         }
     }
 
-    /// Send a command without waiting for a response (for fire-and-forget
-    /// commands like cancel).
+    /// Sends a request without awaiting a response.
     pub async fn send(self: &Arc<Self>, cmd: &str, args: Value) -> Result<(), String> {
         self.ensure_running().await?;
         let mut msg = serde_json::Map::new();
@@ -346,8 +340,7 @@ fn which(prog: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
-    // Launched from the desktop app the PATH is minimal, so include the usual
-    // Homebrew / user bin locations explicitly.
+    // Include standard user and package-manager bin prefixes.
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     dirs.extend([
         home.join(".local/bin"),

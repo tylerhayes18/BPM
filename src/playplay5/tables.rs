@@ -1,4 +1,4 @@
-//! Static whitebox tables used by the PlayPlay Ogg block transform.
+//! Static lookup tables for the block transform.
 
 const fn load_tables() -> [u32; 29440] {
     let bytes = include_bytes!("data/tables.bin");

@@ -1,5 +1,5 @@
-// SpotiSnatch desktop app: launches the local server (if not running), opens
-// the web UI in the default browser, and forwards spotisnatch:// links.
+// SpotiSnatch launcher: ensures the local server is running, opens the
+// loopback interface in the default browser, and forwards spotisnatch:// URLs.
 import AppKit
 import Foundation
 
@@ -31,9 +31,8 @@ func serverUp() -> Bool {
     return ok
 }
 
-/// The downloadable app carries the server inside it (Contents/Helpers). Put it
-/// where the installer and the self-updater expect it, unless the copy already
-/// there is as new or newer.
+/// The bundle embeds the server binary (Contents/Helpers). Installs it to the
+/// canonical path unless the existing copy is at least as new.
 func installBundledServer() {
     let fm = FileManager.default
     let src = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/spotisnatch")

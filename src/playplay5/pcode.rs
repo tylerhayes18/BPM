@@ -1,8 +1,7 @@
-//! Clean-room P-code runtime for PlayPlay license key derivation and cipher setup.
+//! P-code interpreter for key derivation and cipher setup.
 //!
-//! Resource format and cleanup routine ported from SpotiRip-Lossless
-//! `internal/spotifyclean/native` (CC BY-NC-SA 4.0). Only used opcodes of the
-//! nested bytecode VM are implemented in `nested.rs`.
+//! Resource layout follows the vendored semantic data; see `data/NOTICE.md`.
+//! Opcodes used by the nested bytecode VM are implemented in `nested.rs`.
 
 use flate2::read::GzDecoder;
 use std::io::Read;
@@ -1206,7 +1205,7 @@ impl PcodeRuntime {
 
     pub(crate) fn derive(&mut self, response: &[u8]) -> Result<[u8; 28], String> {
         if response.len() != 24 {
-            return Err("expected a 24-byte PlayPlay response".into());
+            return Err("expected a 24-byte response".into());
         }
         let input = self.allocate(24)?;
         let string = self.allocate(24)?;
@@ -1226,7 +1225,7 @@ impl PcodeRuntime {
         self.prepare_thread()?;
         self.entropy_offset = 0;
         self.run(self.base + K_HANDLER, true)?
-            .ok_or_else(|| "PlayPlay derive returned no result".into())
+            .ok_or_else(|| "derive returned no result".into())
     }
 
     pub(crate) fn init_cipher(&mut self, key: &[u8; 28]) -> Result<(), String> {
