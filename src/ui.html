@@ -1146,15 +1146,15 @@ async function applyUpdate(){
           if (st.version && st.version !== from){ clearInterval(timer); location.reload(); return; }
         }
       }catch(e){}
-      // Still the old server after 25s: the installer either failed or is stuck on a password prompt.
-      if (Date.now() - t0 > 25000 && !applyUpdate._reported){
+      // The download alone can take a minute, so only call it failed after three.
+      if (Date.now() - t0 > 180000 && !applyUpdate._reported){
         applyUpdate._reported = true;
         try{
           const lg = await (await fetch("/api/update/log")).json();
           toast("Update didn't finish" + (lg.exit === undefined ? "" : " (exit " + lg.exit + ")") + (lg.log ? ": " + lg.log.split("\n").pop() : ""), true);
         }catch(e){ toast("Update didn't finish. Run the installer again from Terminal.", true); }
       }
-      if (Date.now() - t0 > 120000){ clearInterval(timer); applyUpdate._reported = false; }
+      if (Date.now() - t0 > 300000){ clearInterval(timer); applyUpdate._reported = false; }
     }, 1500);
   }catch(e){ toast("Update failed", true); }
 }
