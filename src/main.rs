@@ -63,6 +63,8 @@ enum Cmd {
     Status,
     /// Print the folder downloads go to
     Outdir,
+    /// Print the installed version
+    Version,
     /// Handle a spotisnatch:// URL (used as macOS URL handler)
     Url { url: String },
     /// Install the Apple Music components (gamdl) into the config folder
@@ -255,6 +257,21 @@ impl Settings {
     }
 }
 
+/// The version this binary reports. Kept in Cargo.toml; shown in Settings and
+/// compared against the newest GitHub release by the update checker.
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO: &str = "tylerhayes18/SpotiSnatch";
+
+/// What the update checker last learned from GitHub (cached for an hour).
+#[derive(Debug, Clone, Default)]
+struct UpdateInfo {
+    latest: String,
+    url: String,
+    notes: String,
+    checked_at: u64,
+    error: String,
+}
+
 #[derive(Clone)]
 struct AppState {
     session: Arc<tokio::sync::OnceCell<Session>>,
@@ -270,6 +287,7 @@ struct AppState {
     login_state: Arc<Mutex<Option<String>>>,
     apple: Arc<apple::Apple>,
     apple_login: Arc<Mutex<Option<String>>>,
+    update: Arc<Mutex<UpdateInfo>>,
 }
 
 impl AppState {
@@ -892,11 +910,17 @@ async fn api_status(State(st): State<AppState>) -> Json<Value> {
     let authed = st.session.get().is_some();
     let login = st.login_state.lock().unwrap().clone();
     let (rem, streak, paused) = engine::rate_state();
+    let update = {
+        let u = st.update.lock().unwrap().clone();
+        update_json(&u)
+    };
     Json(json!({
         "authed": authed,
         "login": login,
         "out": st.out_dir().display().to_string(),
         "rate_limit": { "waiting": paused, "seconds": rem, "streak": streak },
+        "version": APP_VERSION,
+        "update": update,
     }))
 }
 
@@ -1439,15 +1463,35 @@ async fn maybe_alac_playback_wav(st: &AppState, path: &std::path::Path) -> Optio
     }
     std::fs::create_dir_all(&cache_dir).ok()?;
     let tmp = cache_dir.join(format!("{key}.part.wav"));
-    let status = tokio::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
-        .arg(path)
-        .args(["-map", "0:a", "-c:a", "pcm_s16le"])
-        .arg(&tmp)
-        .status()
-        .await
-        .ok()?;
-    if !status.success() || !tmp.exists() {
+    let ok = if let Some(ff) = engine::tool_path("ffmpeg") {
+        tokio::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-i"])
+            .arg(path)
+            .args(["-map", "0:a", "-c:a", "pcm_s16le"])
+            .arg(&tmp)
+            .status()
+            .await
+            .map(|s| s.success() && tmp.exists())
+            .unwrap_or(false)
+    } else {
+        // No ffmpeg: macOS's built-in converter does ALAC -> WAV.
+        #[cfg(target_os = "macos")]
+        {
+            tokio::process::Command::new("/usr/bin/afconvert")
+                .args(["-f", "WAVE", "-d", "LEI16"])
+                .arg(path)
+                .arg(&tmp)
+                .status()
+                .await
+                .map(|s| s.success() && tmp.exists())
+                .unwrap_or(false)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    };
+    if !ok || !tmp.exists() {
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
@@ -1462,6 +1506,144 @@ fn simple_hash(s: &str) -> u64 {
         h = h.wrapping_mul(1099511628211);
     }
     h
+}
+
+// ------------------------------------------------------------------ updates
+
+/// "1.2.3" -> (1, 2, 3). Missing parts are 0; a leading v is ignored.
+fn parse_version(v: &str) -> (u64, u64, u64) {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let core = v.split(['-', '+']).next().unwrap_or(v);
+    let mut it = core.split('.').map(|x| x.parse::<u64>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+}
+
+/// True when `latest` is a newer release than `current`.
+fn is_newer(latest: &str, current: &str) -> bool {
+    parse_version(latest) > parse_version(current)
+}
+
+/// The bundle URL used by the one-line installer (same file a fresh install gets).
+fn installer_url() -> String {
+    format!("https://raw.githubusercontent.com/{REPO}/main/scripts/install-mac.sh")
+}
+
+/// Ask GitHub for the newest release (unauthenticated, via curl so no new HTTP
+/// dependency). Cached for an hour; `force` skips the cache.
+async fn check_for_update(state: &AppState, force: bool) {
+    {
+        let u = state.update.lock().unwrap();
+        if !force && u.checked_at > 0 && now_ts().saturating_sub(u.checked_at) < 3600 {
+            return;
+        }
+    }
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let out = tokio::process::Command::new("/usr/bin/curl")
+        .args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: spotisnatch", &url])
+        .output()
+        .await;
+    let mut info = UpdateInfo { checked_at: now_ts(), ..Default::default() };
+    match out {
+        Ok(o) if o.status.success() => {
+            match serde_json::from_slice::<Value>(&o.stdout) {
+                Ok(v) => {
+                    info.latest = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").trim_start_matches(['v', 'V']).to_string();
+                    info.url = v.get("html_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    info.notes = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+                Err(e) => info.error = format!("bad GitHub reply: {e}"),
+            }
+        }
+        Ok(o) => info.error = String::from_utf8_lossy(&o.stderr).trim().to_string(),
+        Err(e) => info.error = format!("curl: {e}"),
+    }
+    *state.update.lock().unwrap() = info;
+}
+
+async fn api_update_check(State(st): State<AppState>) -> Json<Value> {
+    check_for_update(&st, true).await;
+    let u = st.update.lock().unwrap().clone();
+    Json(update_json(&u))
+}
+
+fn update_json(u: &UpdateInfo) -> Value {
+    let available = !u.latest.is_empty() && is_newer(&u.latest, APP_VERSION);
+    json!({
+        "current": APP_VERSION,
+        "latest": u.latest,
+        "update_available": available,
+        "url": u.url,
+        "notes": u.notes,
+        "error": u.error,
+        "checked_at": u.checked_at,
+    })
+}
+
+async fn api_update_status(State(st): State<AppState>) -> Json<Value> {
+    // Background refresh; answers with whatever we have right now.
+    let u = st.update.lock().unwrap().clone();
+    drop(u);
+    let st2 = st.clone();
+    tokio::spawn(async move { check_for_update(&st2, false).await; });
+    let u = st.update.lock().unwrap().clone();
+    Json(update_json(&u))
+}
+
+/// Run the same installer a fresh install uses, then restart the app.
+/// Only when the server runs from ~/.local/bin (installed); otherwise tell
+/// the user to pull the repo.
+async fn api_update_apply(State(st): State<AppState>) -> Json<Value> {
+    check_for_update(&st, true).await;
+    let u = st.update.lock().unwrap().clone();
+    if u.latest.is_empty() {
+        let why = if u.error.is_empty() { "Couldn't reach GitHub".to_string() } else { format!("Couldn't reach GitHub: {}", u.error) };
+        return Json(json!({"ok": false, "error": why}));
+    }
+    if !is_newer(&u.latest, APP_VERSION) {
+        return Json(json!({"ok": false, "error": format!("Already up to date (v{APP_VERSION})")}));
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let home = dirs_home();
+    let installed = exe.starts_with(home.join(".local/bin"));
+    if !installed {
+        return Json(json!({
+            "ok": false,
+            "error": format!("This copy isn't the installed app — update it from its folder (git pull && ./install.sh), or reinstall from https://github.com/{REPO}/releases/latest"),
+        }));
+    }
+    let script = installer_url();
+    // Run the installer detached: it replaces the binary and relaunches the
+    // server through the desktop app. The installer stops this process itself.
+    let cmd = format!(
+        "rm -f /tmp/spotisnatch-update.exit; (curl -fsSL '{script}' | zsh -s v{ver}) >/tmp/spotisnatch-update.log 2>&1; echo $? > /tmp/spotisnatch-update.exit",
+        script = script,
+        ver = u.latest
+    );
+    match tokio::process::Command::new("/bin/zsh")
+        .args(["-c", &cmd])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => Json(json!({"ok": true, "version": u.latest, "message": format!("Updating to v{}… the app will reopen.", u.latest)})),
+        Err(e) => Json(json!({"ok": false, "error": format!("couldn't start the updater: {e}")})),
+    }
+}
+
+/// How the last self-update went (for the UI when the server comes back unchanged).
+async fn api_update_log() -> Json<Value> {
+    let log = tokio::fs::read_to_string("/tmp/spotisnatch-update.log").await.unwrap_or_default();
+    let tail: String = {
+        let t = log.trim();
+        let lines: Vec<&str> = t.lines().collect();
+        lines[lines.len().saturating_sub(6)..].join("\n")
+    };
+    let exit = tokio::fs::read_to_string("/tmp/spotisnatch-update.exit")
+        .await
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok());
+    Json(json!({"log": tail, "exit": exit}))
 }
 
 fn build_router(state: AppState) -> Router {
@@ -1483,6 +1665,10 @@ fn build_router(state: AppState) -> Router {
         .route("/api/reveal", post(api_reveal))
         .route("/api/quit", post(api_quit))
         .route("/api/settings", get(api_settings_get).post(api_settings_set))
+        .route("/api/update/status", get(api_update_status))
+        .route("/api/update/check", post(api_update_check))
+        .route("/api/update/apply", post(api_update_apply))
+        .route("/api/update/log", get(api_update_log))
         .route("/api/apple/status", get(api_apple_status))
         .route("/api/apple/setup", post(api_apple_setup))
         .route("/api/apple/login/start", post(api_apple_login_start))
@@ -1511,6 +1697,10 @@ async fn main() {
     match cmd {
         Cmd::Outdir => {
             println!("{}", out.display());
+            return;
+        }
+        Cmd::Version => {
+            println!("spotisnatch {APP_VERSION}");
             return;
         }
         Cmd::Login => {
@@ -1716,6 +1906,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         login_state,
         apple: apple.clone(),
         apple_login: Arc::new(Mutex::new(None)),
+        update: Arc::new(Mutex::new(UpdateInfo::default())),
     };
     spawn_apple_event_pump(state.clone());
     // Push the saved Apple options to the bridge whenever it runs (the bridge
@@ -1730,6 +1921,13 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         });
     }
     load_jobs(&state);
+    {
+        let st_u = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            check_for_update(&st_u, false).await;
+        });
+    }
     tokio::spawn(worker(state.clone(), rx));
     tokio::spawn(apple_worker(state.clone(), apple_rx));
 
@@ -1751,5 +1949,22 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
     }
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("server error: {e}");
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn version_compare() {
+        assert_eq!(parse_version("v1.2.3"), (1, 2, 3));
+        assert_eq!(parse_version("1.10.0-beta"), (1, 10, 0));
+        assert!(is_newer("1.2.0", "1.1.9"));
+        assert!(is_newer("v1.1.0", "1.0.0"));
+        assert!(is_newer("2.0", "1.9.9"));
+        assert!(!is_newer("1.1.0", "1.1.0"));
+        assert!(!is_newer("1.0.0", "1.1.0"));
+        assert!(!is_newer("", "1.1.0"));
     }
 }

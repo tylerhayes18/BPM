@@ -1,5 +1,7 @@
 /target
 /app/SpotiSnatchApp
+/app/SpotiSnatchApp-x86_64
+/app/SpotiSnatchApp-universal
 /DerivedData
 .DS_Store
 *.log

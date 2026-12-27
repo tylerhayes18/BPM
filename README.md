@@ -95,6 +95,10 @@ Music side is opened, or run `spotisnatch setup-apple`. It needs `uv` or
 - **Queue** — live jobs, what each is doing, cancel or resume.
 - Search the library instantly, and search Spotify at the same time.
 - Light / dark theme; works on a phone-width window.
+- **Updates** — SpotiSnatch checks GitHub for a newer release at launch. When
+  one exists a banner offers **Update now**, which downloads the new version and
+  relaunches the app. Settings › Updates shows your version, the latest release,
+  and a manual check. The current version is shown in the footer.
 
 If Spotify rate-limits the audio license, a banner shows a live countdown and
 downloads resume by themselves.
@@ -125,7 +129,9 @@ needs Spotify's lossless entitlement on your account; without it tracks still
 come down at Vorbis 320k.
 
 WAV / AIFF are uncompressed PCM containers written by `ffmpeg` from the
-finished stream — lossless when the source was FLAC. FLAC output keeps a FLAC
+finished stream — lossless when the source was FLAC. If `ffmpeg` isn't
+installed, the app uses macOS's built-in `/usr/bin/afconvert` (ALAC, FLAC and
+Ogg Vorbis are all decoded the same way, bit-identical). FLAC output keeps a FLAC
 source untouched and encodes a lossy source as lossless-compressed FLAC. WAV
 and AIFF get ID3v2 tags plus cover art; converted files are bit-identical to
 what was decoded (verified by PCM checksum). Converting an already-FLAC stream

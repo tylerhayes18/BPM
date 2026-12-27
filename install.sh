@@ -19,12 +19,16 @@ chmod +x "$BIN"
 echo "✓ binary -> $BIN"
 
 # --- desktop app ------------------------------------------------------------
-if [[ ! -x "$SRC_DIR/app/SpotiSnatchApp" ]]; then
-  (cd "$SRC_DIR/app" && swiftc -O -o SpotiSnatchApp SpotiSnatchApp.swift)
+# Build the launcher (universal: Apple Silicon + Intel) if it isn't there.
+if [[ ! -x "$SRC_DIR/app/SpotiSnatchApp-universal" ]]; then
+  (cd "$SRC_DIR/app" && swiftc -O -o SpotiSnatchApp SpotiSnatchApp.swift \
+    && (swiftc -O -target x86_64-apple-macos13.0 -o SpotiSnatchApp-x86_64 SpotiSnatchApp.swift 2>/dev/null \
+        && lipo -create SpotiSnatchApp SpotiSnatchApp-x86_64 -output SpotiSnatchApp-universal \
+        || cp SpotiSnatchApp SpotiSnatchApp-universal))
 fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp -f "$SRC_DIR/app/SpotiSnatchApp" "$APP/Contents/MacOS/SpotiSnatchApp"
+cp -f "$SRC_DIR/app/SpotiSnatchApp-universal" "$APP/Contents/MacOS/SpotiSnatchApp"
 cp -f "$SRC_DIR/icon/SpotiSnatch.icns" "$APP/Contents/Resources/SpotiSnatch.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,8 +38,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>SpotiSnatch</string>
   <key>CFBundleDisplayName</key><string>SpotiSnatch</string>
   <key>CFBundleIdentifier</key><string>com.spotisnatch.app</string>
-  <key>CFBundleVersion</key><string>1.1</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleVersion</key><string>1.1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>SpotiSnatchApp</string>
   <key>CFBundleIconFile</key><string>SpotiSnatch</string>

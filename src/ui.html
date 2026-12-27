@@ -162,6 +162,11 @@ main{flex:1;width:100%;max-width:1280px;margin:0 auto;padding:22px 22px 120px}
 .banner .big{font-variant-numeric:tabular-nums;font-weight:800;color:var(--warn);font-size:15px;margin-left:2px}
 .banner .grow{flex:1}
 
+.banner.upd{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
+.banner.upd .ic{background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent)}
+.banner.upd .btn.primary{background:linear-gradient(180deg,var(--accent),var(--accent2));color:var(--accent-ink)}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}
+
 /* ---------- preview modal ---------- */
 .modal-back{position:fixed;inset:0;z-index:70;background:color-mix(in srgb, var(--bg) 62%, transparent);
   backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:fadein .2s var(--ease)}
@@ -566,6 +571,14 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
 </header>
 
 <main>
+  <div class="banner upd" id="updateBanner" role="status">
+    <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+    <div><b id="updateTitle">A new version is available</b><br><span id="updateText">SpotiSnatch can update itself.</span></div>
+    <div class="grow"></div>
+    <button id="updateNow" class="btn small primary">Update now</button>
+    <button id="updateLater" class="btn small ghost">Later</button>
+  </div>
+
   <!-- DOWNLOAD VIEW -->
   <section class="view on" id="view-download">
     <section class="signin" id="signinCard" role="region" aria-label="Connect Spotify">
@@ -717,6 +730,18 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       <div class="set-hint" id="setOutHint"></div>
     </div>
 
+    <div class="set-card">
+      <div class="set-h"><h3>Updates</h3><p>SpotiSnatch checks GitHub for a newer release at launch and when you ask.</p></div>
+      <div class="set-row">
+        <div class="set-label"><b>Version</b><span id="setVersionText">Installed: …</span></div>
+        <div class="set-folder">
+          <button id="setCheckUpdate" class="btn small">Check for updates</button>
+          <a id="setReleaseLink" class="btn small ghost" target="_blank" rel="noopener" style="display:none">Release notes</a>
+        </div>
+      </div>
+      <div class="set-hint" id="setUpdateHint"></div>
+    </div>
+
     <div class="set-foot">
       <span class="set-saved" id="setSaved" aria-live="polite"></span>
       <button id="setReset" class="btn small ghost">Reset to defaults</button>
@@ -736,6 +761,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
     <span>Saved to <code id="outPath">…</code></span>
     <span class="grow"></span>
     <span>Files stay on this Mac. Personal use.</span>
+    <span>v<span id="verText">…</span></span>
   </div>
 </main>
 
@@ -815,6 +841,7 @@ const state = {
   queue: [],
   rate: null,
   preview: null,
+  update: null,
 };
 
 // ---------------------------------------------------------------- service switch
@@ -1050,6 +1077,99 @@ $("#setOutSave").addEventListener("click", () => saveSettings({out_dir: $("#setO
 $("#setOutDir").addEventListener("keydown", (e) => { if (e.key === "Enter"){ e.preventDefault(); $("#setOutSave").click(); } });
 $("#setReset").addEventListener("click", () => saveSettings({spotify_format:"original", apple_format:"wav", out_dir:"", apple_lossless:true, keep_original_apple:false}));
 
+// ---------------------------------------------------------------- updates
+let updateDismissed = localStorage.getItem("sf.updateDismissed") || "";
+function renderUpdate(u){
+  const b = $("#updateBanner");
+  if (!b || !u) return;
+  const cur = u.current || "", latest = u.latest || "";
+  const avail = !!u.update_available && updateDismissed !== latest;
+  b.classList.toggle("on", avail);
+  if (avail){
+    $("#updateTitle").textContent = `A new version is available — v${latest}`;
+    $("#updateText").textContent = `You have v${cur}. Update to get the latest fixes.`;
+  }
+  const vt = $("#setVersionText");
+  if (vt) vt.textContent = latest
+    ? `Installed: v${cur} · Latest on GitHub: v${latest}${u.update_available ? " (update available)" : " (up to date)"}`
+    : `Installed: v${cur}`;
+  const hint = $("#setUpdateHint");
+  if (hint){
+    if (u.error) hint.textContent = "Couldn't check GitHub: " + u.error;
+    else if (u.update_available) hint.textContent = `v${latest} is ready. Click Update now to install it.`;
+    else hint.textContent = "";
+  }
+  const link = $("#setReleaseLink");
+  if (link){
+    if (u.url){ link.href = u.url; link.style.display = ""; } else { link.style.display = "none"; }
+  }
+  const schk = $("#setCheckUpdate");
+  if (schk) schk.textContent = u.update_available ? "Update now" : "Check for updates";
+}
+async function refreshUpdate(){
+  try{
+    const d = await (await fetch("/api/update/status")).json();
+    state.update = d;
+    renderUpdate(d);
+  }catch(e){}
+}
+async function checkUpdateNow(){
+  const hint = $("#setUpdateHint"), sbtn = $("#setCheckUpdate");
+  if (hint) hint.textContent = "Checking GitHub…";
+  if (sbtn) sbtn.disabled = true;
+  try{
+    const d = await (await fetch("/api/update/check", {method:"POST"})).json();
+    state.update = d;
+    renderUpdate(d);
+    if (hint && !d.error && !d.update_available) hint.textContent = `You're on the latest version (v${d.current}).`;
+    if (d.update_available) applyUpdate();
+  }catch(e){ if (hint) hint.textContent = "Couldn't reach GitHub."; }
+  finally { if (sbtn) sbtn.disabled = false; }
+}
+async function applyUpdate(){
+  try{
+    const r = await fetch("/api/update/apply", {method:"POST"});
+    const d = await r.json();
+    if (!d.ok){ toast(d.error || "Update failed", true); return; }
+    toast(d.message || "Updating… the app will reopen.");
+    const b = $("#updateBanner"); if (b) b.classList.remove("on");
+    // The installer stops the server, swaps the binary, and reopens the app.
+    // Poll until a different version answers, then reload into it. If the
+    // server is still the same version after a while, show the installer log.
+    const from = (state.update && state.update.current) || "";
+    const t0 = Date.now();
+    const timer = setInterval(async () => {
+      try{
+        const r = await fetch("/api/status", {cache:"no-store"});
+        if (r.ok){
+          const st = await r.json();
+          if (st.version && st.version !== from){ clearInterval(timer); location.reload(); return; }
+        }
+      }catch(e){}
+      // Still the old server after 25s: the installer either failed or is stuck on a password prompt.
+      if (Date.now() - t0 > 25000 && !applyUpdate._reported){
+        applyUpdate._reported = true;
+        try{
+          const lg = await (await fetch("/api/update/log")).json();
+          toast("Update didn't finish" + (lg.exit === undefined ? "" : " (exit " + lg.exit + ")") + (lg.log ? ": " + lg.log.split("\n").pop() : ""), true);
+        }catch(e){ toast("Update didn't finish. Run the installer again from Terminal.", true); }
+      }
+      if (Date.now() - t0 > 120000){ clearInterval(timer); applyUpdate._reported = false; }
+    }, 1500);
+  }catch(e){ toast("Update failed", true); }
+}
+$("#updateNow").addEventListener("click", applyUpdate);
+$("#updateLater").addEventListener("click", () => {
+  const u = state.update || {};
+  updateDismissed = u.latest || "1";
+  localStorage.setItem("sf.updateDismissed", updateDismissed);
+  $("#updateBanner").classList.remove("on");
+});
+$("#setCheckUpdate").addEventListener("click", () => {
+  const u = state.update || {};
+  if (u.update_available){ applyUpdate(); } else { checkUpdateNow(); }
+});
+
 // ---------------------------------------------------------------- status + quota polling
 let pollTimer = null;
 async function poll(){
@@ -1061,6 +1181,7 @@ async function poll(){
     const j = await (await fetch("/api/jobs")).json();
     state.queue = j.jobs || [];
     state.rate = j.rate_limit || s.rate_limit || null;
+    if (s.update){ state.update = s.update; renderUpdate(s.update); }
     renderQuota(state.rate);
     renderQueue();
     const active = state.queue.some(x => ["queued","running","waiting"].includes(x.status));
@@ -1073,6 +1194,7 @@ function applyStatus(s){
   state.login = s.login;
   $("#outPath").textContent = s.out || "…";
   const who = $("#loginBtn"), txt = $("#whoText");
+  if (s.version){ const v = $("#verText"); if (v) v.textContent = s.version; }
   who.classList.remove("on","pending");
   if (state.service === "apple"){
     const am = state.am || {};

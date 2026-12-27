@@ -133,6 +133,11 @@ impl Apple {
     }
 
     async fn run_setup(&self) -> Result<(), String> {
+        // Already installed (fresh install or an update): don't rebuild the
+        // 70 MB Python environment again.
+        if self.python().exists() {
+            return Ok(());
+        }
         let venv = self.venv_dir();
         if let Some(parent) = venv.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;

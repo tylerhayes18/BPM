@@ -1453,6 +1453,54 @@ impl OutFormat {
     }
 }
 
+/// Locate a converter binary. Launched from the desktop app, PATH is macOS's
+/// bare default (/usr/bin:/bin:...), so Homebrew's ffmpeg is not on it.
+pub fn tool_path(name: &str) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    dirs.extend([
+        home.join(".local/bin"),
+        std::path::PathBuf::from("/opt/homebrew/bin"),
+        std::path::PathBuf::from("/usr/local/bin"),
+        std::path::PathBuf::from("/usr/bin"),
+    ]);
+    for d in dirs {
+        let p = d.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// macOS's built-in converter. Used when ffmpeg isn't installed: it decodes
+/// ALAC, FLAC and Ogg Vorbis and writes WAV / FLAC / AIFF with the same PCM.
+#[cfg(target_os = "macos")]
+async fn afconvert(src: &Path, stem: &Path, want: OutFormat, is_24bit: bool) -> Result<(), String> {
+    let af = std::path::PathBuf::from("/usr/bin/afconvert");
+    let (file_fmt, data_fmt): (&str, &str) = match want {
+        OutFormat::Wav => ("WAVE", if is_24bit { "LEI24" } else { "LEI16" }),
+        OutFormat::Aiff => ("AIFF", if is_24bit { "BEI24" } else { "BEI16" }),
+        OutFormat::Flac => ("flac", "flac"),
+        OutFormat::Original => return Ok(()),
+    };
+    let out = tokio::process::Command::new(&af)
+        .arg("-f").arg(file_fmt)
+        .arg("-d").arg(data_fmt)
+        .arg(src)
+        .arg(stem)
+        .output()
+        .await
+        .map_err(|e| format!("afconvert: {e}"))?;
+    if !out.status.success() || !stem.exists() {
+        let _ = std::fs::remove_file(stem);
+        return Err(format!("afconvert failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(())
+}
+
 /// Convert a finished file to WAV or AIFF with ffmpeg (keeping tags/cover),
 /// then delete the intermediate. Returns the path of the kept file.
 async fn convert_output(
@@ -1483,32 +1531,58 @@ async fn convert_output(
         return Ok(src.to_path_buf());
     }
     let stem = src.with_extension(ext);
-    let mut cmd = tokio::process::Command::new("ffmpeg");
-    cmd.arg("-v").arg("error").arg("-y")
-        .arg("-i").arg(src)
-        .arg("-map").arg("0:a");
-    if want != OutFormat::Wav {
-        // Cover art as an attached picture (WAV cannot carry it).
-        cmd.arg("-map").arg("0:v?").arg("-c:v").arg("copy").arg("-disposition:v:0").arg("attached_pic");
-    }
-    cmd.arg("-c:a").arg(codec)
-        .args(extra)
-        .arg("-map_metadata").arg("0")
-        .arg(&stem);
-    let out = cmd.output().await.map_err(|e| format!("ffmpeg: {e}"))?;
-    if !out.status.success() {
-        // Retry without cover stream mapping if the attached-picture flags failed.
-        let mut cmd = tokio::process::Command::new("ffmpeg");
+    // Prefer ffmpeg (found even when the desktop app's PATH is bare). Without
+    // it, fall back to macOS's built-in afconvert, which decodes ALAC / FLAC /
+    // Ogg Vorbis and writes the same PCM.
+    let mut converted = false;
+    if let Some(ff) = tool_path("ffmpeg") {
+        let mut cmd = tokio::process::Command::new(&ff);
         cmd.arg("-v").arg("error").arg("-y")
             .arg("-i").arg(src)
-            .args(["-map", "0:a", "-c:a", codec])
+            .arg("-map").arg("0:a");
+        if want != OutFormat::Wav {
+            // Cover art as an attached picture (WAV cannot carry it).
+            cmd.arg("-map").arg("0:v?").arg("-c:v").arg("copy").arg("-disposition:v:0").arg("attached_pic");
+        }
+        cmd.arg("-c:a").arg(codec)
             .args(extra)
             .arg("-map_metadata").arg("0")
             .arg(&stem);
         let out = cmd.output().await.map_err(|e| format!("ffmpeg: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        if out.status.success() {
+            converted = true;
+        } else {
+            // Retry without cover stream mapping if the attached-picture flags failed.
+            let mut cmd = tokio::process::Command::new(&ff);
+            cmd.arg("-v").arg("error").arg("-y")
+                .arg("-i").arg(src)
+                .args(["-map", "0:a", "-c:a", codec])
+                .args(extra)
+                .arg("-map_metadata").arg("0")
+                .arg(&stem);
+            let out = cmd.output().await.map_err(|e| format!("ffmpeg: {e}"))?;
+            if out.status.success() {
+                converted = true;
+            } else {
+                let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                log::warn!("ffmpeg failed for {}: {msg}; trying afconvert", stem.display());
+            }
         }
+    }
+    #[cfg(target_os = "macos")]
+    if !converted {
+        afconvert(src, &stem, want, is_24bit).await?;
+        converted = true;
+        if want == OutFormat::Flac {
+            // afconvert writes plain FLAC without tags; put the tags back.
+            let tag = build_tag(TagType::VorbisComments, meta, cover.clone());
+            if let Err(e) = tag.save_to_path(&stem, WriteOptions::default()) {
+                log::warn!("tagging converted {} failed: {e}", stem.display());
+            }
+        }
+    }
+    if !converted {
+        return Err("No audio converter found (install ffmpeg with `brew install ffmpeg`, then retry)".into());
     }
     // WAV and AIFF from ffmpeg lose the cover art; lofty writes an ID3v2
     // chunk (tags + APIC) that macOS, iTunes/Music, and browsers all read.

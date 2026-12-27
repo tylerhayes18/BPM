@@ -578,18 +578,32 @@ class Bridge:
             ["-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
             if want == "flac" else []
         )
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a", *cover_args, *args,
-            "-map_metadata", "0", str(dst),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        )
-        _, err = await proc.communicate()
-        if proc.returncode != 0 or not dst.exists():
-            raise RuntimeError(f"ffmpeg convert failed: {err.decode('utf-8','replace')[:200]}")
+        ffmpeg = self._find_tool("ffmpeg")
+        if ffmpeg:
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg, "-v", "error", "-y", "-i", str(src), "-map", "0:a", *cover_args, *args,
+                "-map_metadata", "0", str(dst),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            _, err = await proc.communicate()
+            if proc.returncode != 0 or not dst.exists():
+                log(f"ffmpeg convert failed: {err.decode('utf-8','replace')[:200]}; trying afconvert")
+                ffmpeg = None
+        else:
+            ffmpeg = None
+        if not ffmpeg:
+            # macOS's built-in converter: same PCM, no tags, so the tag step below runs for all.
+            await self._afconvert(src, dst, want, bit_24)
         # WAV and AIFF from ffmpeg lose cover art; re-attach tags+cover via ID3v2.
         if want in ("wav", "aiff"):
             try:
                 self._tag_container(src, dst)
+            except Exception as e:  # noqa: BLE001
+                log(f"tagging converted {dst.name} failed: {e}")
+        elif want == "flac":
+            # afconvert leaves FLAC untagged; ffmpeg's FLAC already has tags.
+            try:
+                self._tag_flac(src, dst)
             except Exception as e:  # noqa: BLE001
                 log(f"tagging converted {dst.name} failed: {e}")
         if not self.keep_original:
@@ -600,10 +614,89 @@ class Bridge:
         return dst
 
     @staticmethod
+    def _find_tool(name: str) -> str | None:
+        """Locate a converter. The desktop app starts us with macOS's bare PATH."""
+        import shutil
+        found = shutil.which(name)
+        if found:
+            return found
+        for d in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"):
+            p = Path(d) / name
+            if p.is_file():
+                return str(p)
+        return None
+
+    @staticmethod
+    async def _afconvert(src: Path, dst: Path, want: str, bit_24: bool) -> None:
+        """macOS's built-in converter: ffmpeg isn't installed on every Mac."""
+        af = "/usr/bin/afconvert"
+        if not Path(af).exists():
+            raise RuntimeError("No audio converter found (install ffmpeg with `brew install ffmpeg`, then retry)")
+        table = {
+            "wav": ("WAVE", "LEI24" if bit_24 else "LEI16"),
+            "aiff": ("AIFF", "BEI24" if bit_24 else "BEI16"),
+            "flac": ("flac", "flac"),
+        }
+        fmt, data = table[want]
+        proc = await asyncio.create_subprocess_exec(
+            af, "-f", fmt, "-d", data, str(src), str(dst),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await proc.communicate()
+        if proc.returncode != 0 or not dst.exists():
+            raise RuntimeError(f"afconvert failed: {err.decode('utf-8','replace')[:200]}")
+
+    @staticmethod
+    def _tag_flac(src: Path, dst: Path) -> None:
+        """afconvert writes FLAC without tags; copy them from the ALAC source."""
+        from mutagen import File as MFile
+        from mutagen.flac import FLAC, Picture
+        d = FLAC(str(dst))
+        # afconvert writes a WAVEFORMATEXTENSIBLE_CHANNEL_MASK comment, so a
+        # non-empty tag block doesn't mean it's tagged; check for a title.
+        if d.get("title"):
+            return  # ffmpeg (or an earlier tag step) already wrote the tags
+        s = MFile(str(src))
+        st = getattr(s, "tags", None)
+        if not st:
+            return
+        for key in ("\xa9nam", "\xa9ART", "\xa9alb", "aART", "\xa9day"):
+            v = st.get(key)
+            if v:
+                name = {"\xa9nam": "title", "\xa9ART": "artist", "\xa9alb": "album", "aART": "albumartist", "\xa9day": "date"}[key]
+                d[name] = str(v[0]) if isinstance(v, list) and v else str(v)
+        trck = st.get("trkn")
+        if trck and isinstance(trck, list) and trck[0] and trck[0][0]:
+            d["tracknumber"] = str(trck[0][0])
+        data = None
+        for v in st.values():
+            for item in (v if isinstance(v, list) else [v]):
+                if item.__class__.__name__ == "MP4Cover":
+                    data = bytes(item)
+                    break
+            if data:
+                break
+        if data:
+            pic = Picture()
+            pic.type = 3
+            pic.mime = "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+            pic.data = data
+            d.add_picture(pic)
+        d.save()
+
+    @staticmethod
     async def _source_is_24bit(src: Path) -> bool:
+        ffprobe = Bridge._find_tool("ffprobe")
+        if not ffprobe:
+            try:
+                from mutagen import File as MFile
+                info = MFile(str(src)).info
+                return int(getattr(info, "bits_per_sample", 0) or 0) > 16
+            except Exception:  # noqa: BLE001
+                return False
         try:
             proc = await asyncio.create_subprocess_exec(
-                "ffprobe", "-v", "error", "-select_streams", "a:0",
+                ffprobe, "-v", "error", "-select_streams", "a:0",
                 "-show_entries", "stream=sample_fmt,bits_per_raw_sample,bits_per_sample",
                 "-of", "default=nw=1:nk=1", str(src),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
