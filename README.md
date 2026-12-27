@@ -11,6 +11,9 @@ Uses your own Spotify Premium account. Not for redistribution.
 
 ## Install (for a friend, or your agent)
 
+**Download page:** https://tylerhayes18.github.io/SpotiSnatch/ (the newest version, with steps for opening
+it the first time)
+
 **Mac, one line, nothing else to install.** Paste this in Terminal:
 
 ```sh
@@ -180,8 +183,15 @@ cd SpotiSnatch
 `./install.sh --agent` also installs an optional LaunchAgent that keeps the
 local server running in the background. It is not enabled by default.
 
+### Publishing a release
+
+Set the version in `Cargo.toml`, commit, then run `scripts/release.sh --publish NOTES.md`. It builds and uploads the
+three files that the download page, the installer and self-update each need.
+
 ## Files
 
+- `docs/` — the download page (GitHub Pages)
+- `scripts/release.sh` — builds and publishes a release
 - `src/main.rs` — CLI, localhost web server, job queue, OAuth, now-playing
 - `src/engine.rs` — link parsing, metadata, format choice, download/decrypt/tag/convert,
   license gate, local library scan, search

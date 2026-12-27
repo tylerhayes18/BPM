@@ -31,7 +31,52 @@ func serverUp() -> Bool {
     return ok
 }
 
+/// The downloadable app carries the server inside it (Contents/Helpers). Put it
+/// where the installer and the self-updater expect it, unless the copy already
+/// there is as new or newer.
+func installBundledServer() {
+    let fm = FileManager.default
+    let src = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/spotisnatch")
+    guard fm.fileExists(atPath: src.path),
+          let bundled = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+    if installedVersion().compare(bundled, options: .numeric) != .orderedAscending { return }
+    if serverUp() {
+        var req = URLRequest(url: base.appendingPathComponent("api/quit"))
+        req.httpMethod = "POST"
+        URLSession.shared.dataTask(with: req).resume()
+        for _ in 0..<20 where serverUp() { Thread.sleep(forTimeInterval: 0.25) }
+    }
+    do {
+        try fm.createDirectory(atPath: "\(home)/.local/bin", withIntermediateDirectories: true)
+        let tmp = bin + ".new"
+        try? fm.removeItem(atPath: tmp)
+        try fm.copyItem(atPath: src.path, toPath: tmp)
+        // The person already approved this app; its helper shouldn't ask again.
+        removexattr(tmp, "com.apple.quarantine", 0)
+        guard rename(tmp, bin) == 0 else { logLine("install failed: errno \(errno)"); return }
+        logLine("installed server \(bundled)")
+    } catch {
+        logLine("install failed: \(error)")
+    }
+}
+
+/// "0" when nothing is installed (or it predates the version command).
+func installedVersion() -> String {
+    guard FileManager.default.isExecutableFile(atPath: bin) else { return "0" }
+    let p = Process(), out = Pipe()
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = ["version"]
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return "0" }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0, let v = String(data: data, encoding: .utf8)?.split(whereSeparator: \.isWhitespace).last else { return "0" }
+    return String(v)
+}
+
 func ensureServer() {
+    installBundledServer()
     if serverUp() { return }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: bin)
