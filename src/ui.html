@@ -162,9 +162,27 @@ main{flex:1;width:100%;max-width:1280px;margin:0 auto;padding:22px 22px 120px}
 .banner .big{font-variant-numeric:tabular-nums;font-weight:800;color:var(--warn);font-size:15px;margin-left:2px}
 .banner .grow{flex:1}
 
-.banner.upd{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
-.banner.upd .ic{background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent)}
-.banner.upd .btn.primary{background:linear-gradient(180deg,var(--accent),var(--accent2));color:var(--accent-ink)}
+.banner.upd{
+  padding:16px 18px; gap:14px; border-color:var(--accent);
+  background:linear-gradient(100deg,color-mix(in srgb,var(--accent) 34%,var(--panel)),color-mix(in srgb,var(--accent) 12%,var(--panel)) 70%);
+  box-shadow:0 14px 40px -18px color-mix(in srgb,var(--accent) 75%,transparent);
+  animation:updin .45s var(--ease);
+}
+@keyframes updin{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
+.banner.upd .ic{width:38px;height:38px;border-radius:11px;background:var(--accent);color:var(--accent-ink)}
+.banner.upd .ic svg{width:21px;height:21px}
+.banner.upd b{font-size:16px;letter-spacing:-.2px}
+.banner.upd span{color:var(--text);opacity:.82;font-size:13px}
+.banner.upd .btn{height:38px;padding:0 16px;font-size:13.5px}
+.banner.upd.busy .btn{display:none}
+.banner.upd.busy .ic{animation:pulse 1.2s infinite}
+.nav button.has-update::before{content:"";position:absolute;top:5px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+@media (max-width:560px){
+  .banner.upd{flex-wrap:wrap}
+  .banner.upd > div:nth-child(2){flex:1 1 200px}
+  .banner.upd .grow{display:none}
+  .banner.upd .btn.primary{flex:1}
+}
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
 
 /* ---------- preview modal ---------- */
@@ -681,6 +699,18 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       <div><h2>Settings</h2><p>Defaults for every download. Saved on this Mac.</p></div>
     </div>
     <div class="set-card">
+      <div class="set-h"><h3>Updates</h3><p>SpotiSnatch looks for a new release every 10 minutes while it's running.</p></div>
+      <div class="set-row">
+        <div class="set-label"><b>Version</b><span id="setVersionText">Installed: …</span></div>
+        <div class="set-folder">
+          <button id="setCheckUpdate" class="btn small">Check for updates</button>
+          <a id="setReleaseLink" class="btn small ghost" target="_blank" rel="noopener" style="display:none">Release notes</a>
+        </div>
+      </div>
+      <div class="set-hint" id="setUpdateHint"></div>
+    </div>
+
+    <div class="set-card">
       <div class="set-h"><h3>Download format</h3><p>Applied when you hit Download without picking a format in the bar on the main page.</p></div>
       <div class="set-row">
         <div class="set-label"><b>Spotify</b><span>Spotify's own streams are Ogg Vorbis 320k, or lossless FLAC when the release is licensed for it.</span></div>
@@ -728,18 +758,6 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
         </div>
       </div>
       <div class="set-hint" id="setOutHint"></div>
-    </div>
-
-    <div class="set-card">
-      <div class="set-h"><h3>Updates</h3><p>SpotiSnatch checks GitHub for a newer release at launch and when you ask.</p></div>
-      <div class="set-row">
-        <div class="set-label"><b>Version</b><span id="setVersionText">Installed: …</span></div>
-        <div class="set-folder">
-          <button id="setCheckUpdate" class="btn small">Check for updates</button>
-          <a id="setReleaseLink" class="btn small ghost" target="_blank" rel="noopener" style="display:none">Release notes</a>
-        </div>
-      </div>
-      <div class="set-hint" id="setUpdateHint"></div>
     </div>
 
     <div class="set-foot">
@@ -1078,61 +1096,59 @@ $("#setOutDir").addEventListener("keydown", (e) => { if (e.key === "Enter"){ e.p
 $("#setReset").addEventListener("click", () => saveSettings({spotify_format:"original", apple_format:"wav", out_dir:"", apple_lossless:true, keep_original_apple:false}));
 
 // ---------------------------------------------------------------- updates
-let updateDismissed = localStorage.getItem("sf.updateDismissed") || "";
+// "Later" hides the banner for a day, and only for that version.
+let updateLater = {};
+try{ updateLater = JSON.parse(localStorage.getItem("sf.updateLater") || "{}") || {}; }catch(e){}
+let updateChecking = false, updatingTo = "";
 function renderUpdate(u){
   const b = $("#updateBanner");
   if (!b || !u) return;
   const cur = u.current || "", latest = u.latest || "";
-  const avail = !!u.update_available && updateDismissed !== latest;
-  b.classList.toggle("on", avail);
-  if (avail){
-    $("#updateTitle").textContent = `A new version is available — v${latest}`;
-    $("#updateText").textContent = `You have v${cur}. Update to get the latest fixes.`;
+  const avail = !!u.update_available;
+  const snoozed = updateLater.version === latest && Date.now() < (updateLater.until || 0);
+  b.classList.toggle("on", !!updatingTo || (avail && !snoozed));
+  b.classList.toggle("busy", !!updatingTo);
+  if (updatingTo){
+    $("#updateTitle").textContent = `Updating to v${updatingTo}`;
+    $("#updateText").textContent = "This takes about a minute. The app will reopen by itself.";
+  } else if (avail){
+    $("#updateTitle").textContent = `SpotiSnatch v${latest} is out`;
+    $("#updateText").textContent = `You have v${cur}. Updating takes about a minute.`;
   }
-  const vt = $("#setVersionText");
-  if (vt) vt.textContent = latest
-    ? `Installed: v${cur} · Latest on GitHub: v${latest}${u.update_available ? " (update available)" : " (up to date)"}`
+  $('.nav button[data-view="settings"]').classList.toggle("has-update", avail);
+  $("#setVersionText").textContent = latest
+    ? `Installed: v${cur} · Latest: v${latest}`
     : `Installed: v${cur}`;
-  const hint = $("#setUpdateHint");
-  if (hint){
-    if (u.error) hint.textContent = "Couldn't check GitHub: " + u.error;
-    else if (u.update_available) hint.textContent = `v${latest} is ready. Click Update now to install it.`;
-    else hint.textContent = "";
-  }
+  $("#setUpdateHint").textContent =
+    updatingTo ? `Updating to v${updatingTo}…`
+    : updateChecking ? "Checking GitHub…"
+    : avail ? `v${latest} is ready to install.`
+    : u.error ? "Couldn't check GitHub: " + u.error
+    : u.checked_at ? "You're on the latest version." : "";
   const link = $("#setReleaseLink");
-  if (link){
-    if (u.url){ link.href = u.url; link.style.display = ""; } else { link.style.display = "none"; }
-  }
-  const schk = $("#setCheckUpdate");
-  if (schk) schk.textContent = u.update_available ? "Update now" : "Check for updates";
+  if (u.url){ link.href = u.url; link.style.display = ""; } else { link.style.display = "none"; }
+  const btn = $("#setCheckUpdate");
+  btn.textContent = avail ? "Update now" : "Check for updates";
+  btn.classList.toggle("primary", avail);
+  btn.disabled = updateChecking || !!updatingTo;
 }
-async function refreshUpdate(){
-  try{
-    const d = await (await fetch("/api/update/status")).json();
-    state.update = d;
-    renderUpdate(d);
-  }catch(e){}
-}
+// Only looks. Installing is always a separate click.
 async function checkUpdateNow(){
-  const hint = $("#setUpdateHint"), sbtn = $("#setCheckUpdate");
-  if (hint) hint.textContent = "Checking GitHub…";
-  if (sbtn) sbtn.disabled = true;
+  updateChecking = true;
+  renderUpdate(state.update || {});
   try{
-    const d = await (await fetch("/api/update/check", {method:"POST"})).json();
-    state.update = d;
-    renderUpdate(d);
-    if (hint && !d.error && !d.update_available) hint.textContent = `You're on the latest version (v${d.current}).`;
-    if (d.update_available) applyUpdate();
-  }catch(e){ if (hint) hint.textContent = "Couldn't reach GitHub."; }
-  finally { if (sbtn) sbtn.disabled = false; }
+    state.update = await (await fetch("/api/update/check", {method:"POST"})).json();
+  }catch(e){ toast("Couldn't reach the app", true); }
+  updateChecking = false;
+  renderUpdate(state.update || {});
 }
 async function applyUpdate(){
   try{
     const r = await fetch("/api/update/apply", {method:"POST"});
     const d = await r.json();
     if (!d.ok){ toast(d.error || "Update failed", true); return; }
-    toast(d.message || "Updating… the app will reopen.");
-    const b = $("#updateBanner"); if (b) b.classList.remove("on");
+    updatingTo = d.version;
+    renderUpdate(state.update || {});
     // The installer stops the server, swaps the binary, and reopens the app.
     // Poll until a different version answers, then reload into it. If the
     // server is still the same version after a while, show the installer log.
@@ -1149,6 +1165,8 @@ async function applyUpdate(){
       // The download alone can take a minute, so only call it failed after three.
       if (Date.now() - t0 > 180000 && !applyUpdate._reported){
         applyUpdate._reported = true;
+        updatingTo = "";
+        renderUpdate(state.update || {});
         try{
           const lg = await (await fetch("/api/update/log")).json();
           toast("Update didn't finish" + (lg.exit === undefined ? "" : " (exit " + lg.exit + ")") + (lg.log ? ": " + lg.log.split("\n").pop() : ""), true);
@@ -1160,10 +1178,9 @@ async function applyUpdate(){
 }
 $("#updateNow").addEventListener("click", applyUpdate);
 $("#updateLater").addEventListener("click", () => {
-  const u = state.update || {};
-  updateDismissed = u.latest || "1";
-  localStorage.setItem("sf.updateDismissed", updateDismissed);
-  $("#updateBanner").classList.remove("on");
+  updateLater = {version: (state.update || {}).latest, until: Date.now() + 864e5};
+  try{ localStorage.setItem("sf.updateLater", JSON.stringify(updateLater)); }catch(e){}
+  renderUpdate(state.update || {});
 });
 $("#setCheckUpdate").addEventListener("click", () => {
   const u = state.update || {};

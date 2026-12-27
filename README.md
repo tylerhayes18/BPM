@@ -95,7 +95,7 @@ Music side is opened, or run `spotisnatch setup-apple`. It needs `uv` or
 - **Queue** — live jobs, what each is doing, cancel or resume.
 - Search the library instantly, and search Spotify at the same time.
 - Light / dark theme; works on a phone-width window.
-- **Updates** — SpotiSnatch checks GitHub for a newer release at launch. When
+- **Updates** — SpotiSnatch checks GitHub for a newer release every 10 minutes. When
   one exists a banner offers **Update now**, which downloads the new version and
   relaunches the app. Settings › Updates shows your version, the latest release,
   and a manual check. The current version is shown in the footer.

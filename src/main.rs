@@ -262,7 +262,11 @@ impl Settings {
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "tylerhayes18/SpotiSnatch";
 
-/// What the update checker last learned from GitHub (cached for an hour).
+/// How often the running app looks for a new release. GitHub allows 60
+/// anonymous requests an hour; this uses 6.
+const UPDATE_EVERY_SECS: u64 = 600;
+
+/// What the update checker last learned from GitHub.
 #[derive(Debug, Clone, Default)]
 struct UpdateInfo {
     latest: String,
@@ -1529,11 +1533,11 @@ fn installer_url() -> String {
 }
 
 /// Ask GitHub for the newest release (unauthenticated, via curl so no new HTTP
-/// dependency). Cached for an hour; `force` skips the cache.
+/// dependency). Cached for UPDATE_EVERY_SECS; `force` skips the cache.
 async fn check_for_update(state: &AppState, force: bool) {
     {
         let u = state.update.lock().unwrap();
-        if !force && u.checked_at > 0 && now_ts().saturating_sub(u.checked_at) < 3600 {
+        if !force && u.checked_at > 0 && now_ts().saturating_sub(u.checked_at) < UPDATE_EVERY_SECS {
             return;
         }
     }
@@ -1542,7 +1546,11 @@ async fn check_for_update(state: &AppState, force: bool) {
         .args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: spotisnatch", &url])
         .output()
         .await;
-    let mut info = UpdateInfo { checked_at: now_ts(), ..Default::default() };
+    // Start from what we knew, so a failed check (offline, rate limited) doesn't
+    // take down a banner for a release we already found.
+    let mut info = state.update.lock().unwrap().clone();
+    info.checked_at = now_ts();
+    info.error.clear();
     match out {
         Ok(o) if o.status.success() => {
             match serde_json::from_slice::<Value>(&o.stdout) {
@@ -1933,7 +1941,12 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         let st_u = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-            check_for_update(&st_u, false).await;
+            // Short ticks against the wall clock, so a Mac waking from sleep
+            // checks within a minute instead of finishing an old timer.
+            loop {
+                check_for_update(&st_u, false).await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
         });
     }
     tokio::spawn(worker(state.clone(), rx));
