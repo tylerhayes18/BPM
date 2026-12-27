@@ -699,7 +699,7 @@ input[type=range].seek:hover::-webkit-slider-thumb{transform:scale(1.25)}
       <div><h2>Settings</h2><p>Defaults for every download. Saved on this Mac.</p></div>
     </div>
     <div class="set-card">
-      <div class="set-h"><h3>Updates</h3><p>SpotiSnatch looks for a new release every 10 minutes while it's running.</p></div>
+      <div class="set-h"><h3>Updates</h3><p>SpotiSnatch looks for a new release when you open or refresh this page, and every 10 minutes while it's running.</p></div>
       <div class="set-row">
         <div class="set-label"><b>Version</b><span id="setVersionText">Installed: …</span></div>
         <div class="set-folder">
@@ -1131,6 +1131,13 @@ function renderUpdate(u){
   btn.textContent = avail ? "Update now" : "Check for updates";
   btn.classList.toggle("primary", avail);
   btn.disabled = updateChecking || !!updatingTo;
+}
+// On page load: a refresh looks for a new release too.
+async function refreshUpdate(){
+  try{
+    state.update = await (await fetch("/api/update/status")).json();
+    renderUpdate(state.update);
+  }catch(e){}
 }
 // Only looks. Installing is always a separate click.
 async function checkUpdateNow(){
@@ -1856,6 +1863,7 @@ $("#libRefresh").addEventListener("click", () => {
 // initial data
 applyService();
 loadSettings();
+refreshUpdate();
 refreshFiles();
 </script>
 </body>

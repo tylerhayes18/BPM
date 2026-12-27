@@ -265,6 +265,8 @@ const REPO: &str = "tylerhayes18/SpotiSnatch";
 /// How often the running app looks for a new release. GitHub allows 60
 /// anonymous requests an hour; this uses 6.
 const UPDATE_EVERY_SECS: u64 = 600;
+/// Opening or refreshing the page checks too, but not more often than this.
+const UPDATE_PAGE_SECS: u64 = 60;
 
 /// What the update checker last learned from GitHub.
 #[derive(Debug, Clone, Default)]
@@ -1533,11 +1535,11 @@ fn installer_url() -> String {
 }
 
 /// Ask GitHub for the newest release (unauthenticated, via curl so no new HTTP
-/// dependency). Cached for UPDATE_EVERY_SECS; `force` skips the cache.
-async fn check_for_update(state: &AppState, force: bool) {
+/// dependency). Does nothing if the last check is under `max_age` seconds old.
+async fn check_for_update(state: &AppState, max_age: u64) {
     {
         let u = state.update.lock().unwrap();
-        if !force && u.checked_at > 0 && now_ts().saturating_sub(u.checked_at) < UPDATE_EVERY_SECS {
+        if u.checked_at > 0 && now_ts().saturating_sub(u.checked_at) < max_age {
             return;
         }
     }
@@ -1569,7 +1571,7 @@ async fn check_for_update(state: &AppState, force: bool) {
 }
 
 async fn api_update_check(State(st): State<AppState>) -> Json<Value> {
-    check_for_update(&st, true).await;
+    check_for_update(&st, 0).await;
     let u = st.update.lock().unwrap().clone();
     Json(update_json(&u))
 }
@@ -1588,11 +1590,8 @@ fn update_json(u: &UpdateInfo) -> Value {
 }
 
 async fn api_update_status(State(st): State<AppState>) -> Json<Value> {
-    // Background refresh; answers with whatever we have right now.
-    let u = st.update.lock().unwrap().clone();
-    drop(u);
-    let st2 = st.clone();
-    tokio::spawn(async move { check_for_update(&st2, false).await; });
+    // Called when the page loads.
+    check_for_update(&st, UPDATE_PAGE_SECS).await;
     let u = st.update.lock().unwrap().clone();
     Json(update_json(&u))
 }
@@ -1601,7 +1600,7 @@ async fn api_update_status(State(st): State<AppState>) -> Json<Value> {
 /// Only when the server runs from ~/.local/bin (installed); otherwise tell
 /// the user to pull the repo.
 async fn api_update_apply(State(st): State<AppState>) -> Json<Value> {
-    check_for_update(&st, true).await;
+    check_for_update(&st, 0).await;
     let u = st.update.lock().unwrap().clone();
     if u.latest.is_empty() {
         let why = if u.error.is_empty() { "Couldn't reach GitHub".to_string() } else { format!("Couldn't reach GitHub: {}", u.error) };
@@ -1944,7 +1943,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
             // Short ticks against the wall clock, so a Mac waking from sleep
             // checks within a minute instead of finishing an old timer.
             loop {
-                check_for_update(&st_u, false).await;
+                check_for_update(&st_u, UPDATE_EVERY_SECS).await;
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
         });
