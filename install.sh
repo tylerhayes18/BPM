@@ -14,6 +14,8 @@ echo "Building release binary…"
 
 mkdir -p "$HOME/.local/bin"
 # -a: include our own ancestors (macOS pkill otherwise skips them).
+# Stop whichever server holds the loopback port, whatever its binary is called.
+lsof -tiTCP:7891 -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
 pkill -a -f "bpm serve" 2>/dev/null || true
 cp -f "$SRC_DIR/target/release/bpm" "$BIN"
 chmod +x "$BIN"
@@ -39,8 +41,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>BPM</string>
   <key>CFBundleDisplayName</key><string>BPM</string>
   <key>CFBundleIdentifier</key><string>com.bpm.app</string>
-  <key>CFBundleVersion</key><string>1.1.3</string>
-  <key>CFBundleShortVersionString</key><string>1.1.3</string>
+  <key>CFBundleVersion</key><string>1.2.0</string>
+  <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>BPMApp</string>
   <key>CFBundleIconFile</key><string>BPM</string>

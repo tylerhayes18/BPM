@@ -47,6 +47,8 @@ curl -fsSL "$URL" -o "$TMP/bpm"
 mkdir -p "$HOME/.local/bin"
 # -a: include our own ancestors — when the app updates itself this script runs
 # under the server it is replacing, and macOS pkill otherwise skips ancestors.
+# Stop whichever server holds the loopback port, whatever its binary is called.
+lsof -tiTCP:7891 -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
 pkill -a -f "bpm serve" 2>/dev/null || true
 mv -f "$TMP/bpm" "$BIN"
 chmod +x "$BIN"
@@ -113,8 +115,8 @@ SWIFT
 <key>CFBundleName</key><string>BPM</string>
 <key>CFBundleDisplayName</key><string>BPM</string>
 <key>CFBundleIdentifier</key><string>com.bpm.app</string>
-<key>CFBundleVersion</key><string>1.1.3</string>
-<key>CFBundleShortVersionString</key><string>1.1.3</string>
+<key>CFBundleVersion</key><string>1.2.0</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>BPMApp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
