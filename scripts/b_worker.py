@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Any
 
 import gamdl
-from gamdl.api import CatalogApi as CatalogApi
+from gamdl.api import AppleMusicApi as CatalogApi
 from gamdl.download import Downloader, PathFormatter
 from gamdl.drm import Drm
 from gamdl.media import MediaResolver, Song
 from gamdl.media.song.enums import SongCodec
-from gamdl.media.url import CatalogUrlInfo as CatalogUrlInfo
+from gamdl.media.url import AppleMusicUrlInfo as CatalogUrlInfo
 
 OUT = sys.stdout
 

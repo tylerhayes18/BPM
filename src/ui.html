@@ -839,7 +839,7 @@ const state = {
   settings: null,
   authed: false,
   login: null,
-  am: { venv_ready:false, running:false, setting_up:false, setup_note:"", authed:false, login:null },
+  sb: { venv_ready:false, running:false, setting_up:false, setup_note:"", authed:false, login:null },
   sbLibrary: null,
   sbLibraryLoading: false,
   files: [],
@@ -887,7 +887,7 @@ function applyService(){
 function renderSigninCards(){
   const srcB = state.service === "sb";
   const saCard = $("#signinCard"), sbCard = $("#sourceBSignin");
-  const am = state.sb || {};
+  const sb = state.sb || {};
   if (saCard) saCard.classList.toggle("on", !srcB && !state.authed);
   if (!sbCard) return;
   const show = srcB && !!sb.venv_ready && !sb.authed;
@@ -1208,7 +1208,7 @@ function applyStatus(s){
   if (s.version){ const v = $("#verText"); if (v) v.textContent = s.version; }
   who.classList.remove("on","pending");
   if (state.service === "sb"){
-    const am = state.sb || {};
+    const sb = state.sb || {};
     if (sb.authed){ who.classList.add("on"); txt.textContent = "Source B"; who.title = "Signed in to Source B"; }
     else if (sb.login === "need_2fa" || sb.login === "pending"){ who.classList.add("pending"); txt.textContent = "Verifying…"; }
     else { txt.textContent = "Source B"; who.title = "Source B sign-in"; }
@@ -1252,7 +1252,7 @@ let lastStatus = null;
 function refreshChip(){
   if (!lastStatus) return;
   const who = $("#loginBtn"), txt = $("#whoText");
-  const am = state.sb || {};
+  const sb = state.sb || {};
   who.classList.remove("on","pending");
   if (sb.authed){ who.classList.add("on"); txt.textContent = "Source B"; who.title = "Signed in to Source B"; }
   else if (sb.login === "need_2fa" || sb.login === "pending"){ who.classList.add("pending"); txt.textContent = "Verifying…"; who.title = "Source B sign-in"; }
@@ -1690,7 +1690,7 @@ $("#signinCta").addEventListener("click", startSignIn);
 $("#loginBtn").addEventListener("click", async () => {
   if (state.service === "sb"){
     // Scroll to the auth card, or offer re-authentication for a stale session.
-    const am = state.sb || {};
+    const sb = state.sb || {};
     if (!sb.authed){
       setView("download");
       if (sb.last_error){
