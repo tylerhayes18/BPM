@@ -6,7 +6,7 @@ use std::path::Path;
 
 use librespot::audio::{AudioDecrypt, AudioFile};
 
-use librespot::core::{FileId, Session, SpotifyId, SpotifyUri};
+use librespot::core::{FileId, Session, SpotifyId as RefId, SpotifyUri as RefUri};
 
 #[path = "playplay5/mod.rs"]
 mod playplay5;
@@ -87,7 +87,7 @@ fn rate_state_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    base.join("spotisnatch").join("rate.json")
+    base.join("bpm").join("rate.json")
 }
 
 /// Restores persisted gate state at process start.
@@ -504,21 +504,21 @@ pub fn best_format(files: &AudioFiles) -> Option<(AudioFileFormat, FileId)> {
 }
 
 /// URI identifier helpers.
-fn uri_id(uri: &SpotifyUri) -> Option<SpotifyId> {
+fn uri_id(uri: &RefUri) -> Option<RefId> {
     match uri {
-        SpotifyUri::Track { id } | SpotifyUri::Episode { id } => Some(*id),
+        RefUri::Track { id } | RefUri::Episode { id } => Some(*id),
         _ => None,
     }
 }
 
-pub fn parse_url(input: &str) -> Option<SpotifyUri> {
+pub fn parse_url(input: &str) -> Option<RefUri> {
     let s = input.trim();
     // Collection URIs use the spotify:user:<id>:collection form; handle before the URI parser.
     if let Some(rest) = s.strip_prefix("spotify:user:") {
         if let Some(user) = rest.strip_suffix(":collection") {
             let user = user.trim();
             if !user.is_empty() && !user.contains(':') {
-                return Some(SpotifyUri::Unknown {
+                return Some(RefUri::Unknown {
                     kind: std::borrow::Cow::Borrowed("collection"),
                     id: user.to_string(),
                 });
@@ -527,7 +527,7 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
     }
     // URI form
     if s.starts_with("spotify:") {
-        if let Ok(u) = SpotifyUri::from_uri(s) {
+        if let Ok(u) = RefUri::from_uri(s) {
             return Some(u);
         }
     }
@@ -539,7 +539,7 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
         ) && id.len() == 22
             && id.chars().all(|c| c.is_ascii_alphanumeric())
         {
-            if let Ok(u) = SpotifyUri::from_uri(&format!("spotify:{kind}:{id}")) {
+            if let Ok(u) = RefUri::from_uri(&format!("spotify:{kind}:{id}")) {
                 return Some(u);
             }
         }
@@ -547,12 +547,12 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
     let without_scheme = s
         .strip_prefix("https://")
         .or_else(|| s.strip_prefix("http://"))
-        .or_else(|| s.strip_prefix("spotisnatch://"))
+        .or_else(|| s.strip_prefix("bpm://"))
         .unwrap_or(s);
     // URL-scheme form
-    if let Some(rest) = s.strip_prefix("spotisnatch://") {
+    if let Some(rest) = s.strip_prefix("bpm://") {
         if rest.starts_with("spotify:") {
-            if let Ok(u) = SpotifyUri::from_uri(rest) {
+            if let Ok(u) = RefUri::from_uri(rest) {
                 return Some(u);
             }
         }
@@ -594,7 +594,7 @@ pub fn parse_url(input: &str) -> Option<SpotifyUri> {
     if id.len() != 22 {
         return None;
     }
-    SpotifyUri::from_uri(&format!("spotify:{kind}:{id}")).ok()
+    RefUri::from_uri(&format!("spotify:{kind}:{id}")).ok()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -613,16 +613,16 @@ pub struct ResolvedItem {
 }
 
 /// Resolves a reference into its ordered item list.
-pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec<ResolvedItem>), String> {
+pub async fn resolve(session: &Session, uri: &RefUri) -> Result<(String, Vec<ResolvedItem>), String> {
     match uri {
-        SpotifyUri::Track { .. } => {
+        RefUri::Track { .. } => {
             let t = Track::get(session, uri).await.map_err(|e| e.to_string())?;
             Ok((
                 format!("{} — {}", artists(&t), t.name),
                 vec![item_from_track(&t)],
             ))
         }
-        SpotifyUri::Episode { .. } => {
+        RefUri::Episode { .. } => {
             let e = Episode::get(session, uri).await.map_err(|e| e.to_string())?;
             Ok((
                 e.name.clone(),
@@ -638,20 +638,20 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
                 }],
             ))
         }
-        SpotifyUri::Album { .. } => {
+        RefUri::Album { .. } => {
             let a = Album::get(session, uri).await.map_err(|e| e.to_string())?;
-            let uris: Vec<SpotifyUri> = a.tracks().cloned().collect();
+            let uris: Vec<RefUri> = a.tracks().cloned().collect();
             let out = resolve_many(session, &uris).await;
             let art = a.artists.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", ");
             Ok((format!("{} — {}", art, a.name), out))
         }
-        SpotifyUri::Playlist { .. } => {
+        RefUri::Playlist { .. } => {
             let p = Playlist::get(session, uri).await.map_err(|e| e.to_string())?;
-            let uris: Vec<SpotifyUri> = p.tracks().cloned().collect();
+            let uris: Vec<RefUri> = p.tracks().cloned().collect();
             let out = resolve_many(session, &uris).await;
             Ok((p.name().to_string(), out))
         }
-        SpotifyUri::Artist { .. } => {
+        RefUri::Artist { .. } => {
             let a = librespot::metadata::Artist::get(session, uri)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -664,7 +664,7 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
             }
             Ok((format!("{} (top tracks)", a.name), out))
         }
-        SpotifyUri::Show { .. } => {
+        RefUri::Show { .. } => {
             let s = Show::get(session, uri).await.map_err(|e| e.to_string())?;
             let mut out = Vec::new();
             for e in s.episodes.iter() {
@@ -683,7 +683,7 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
             }
             Ok((s.name.clone(), out))
         }
-        SpotifyUri::Unknown { kind, id } if kind == "collection" => {
+        RefUri::Unknown { kind, id } if kind == "collection" => {
             // Collection resolved through the context endpoint.
             let ctx_uri = format!("spotify:user:{id}:collection");
             let ctx = session
@@ -701,9 +701,9 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
                     }
                 }
             }
-            let parsed: Vec<SpotifyUri> = uris
+            let parsed: Vec<RefUri> = uris
                 .iter()
-                .filter_map(|u| SpotifyUri::from_uri(u).ok())
+                .filter_map(|u| RefUri::from_uri(u).ok())
                 .collect();
             let out = resolve_many(session, &parsed).await;
             Ok(("Liked Songs".to_string(), out))
@@ -713,7 +713,7 @@ pub async fn resolve(session: &Session, uri: &SpotifyUri) -> Result<(String, Vec
 }
 
 /// Resolves item URIs concurrently with a bounded pool, preserving order.
-async fn resolve_many(session: &Session, uris: &[SpotifyUri]) -> Vec<ResolvedItem> {
+async fn resolve_many(session: &Session, uris: &[RefUri]) -> Vec<ResolvedItem> {
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     let futs: Vec<_> = uris
         .iter()
@@ -724,8 +724,8 @@ async fn resolve_many(session: &Session, uris: &[SpotifyUri]) -> Vec<ResolvedIte
             async move {
                 let _p = sem.acquire().await.ok()?;
                 match &t {
-                    SpotifyUri::Track { .. } => Track::get(&session, &t).await.ok().map(|tr| item_from_track(&tr)),
-                    SpotifyUri::Episode { .. } => Episode::get(&session, &t).await.ok().map(|e| ResolvedItem {
+                    RefUri::Track { .. } => Track::get(&session, &t).await.ok().map(|tr| item_from_track(&tr)),
+                    RefUri::Episode { .. } => Episode::get(&session, &t).await.ok().map(|e| ResolvedItem {
                         uri: t.to_uri().unwrap_or_default(),
                         id: t.to_id().unwrap_or_default(),
                         title: e.name.clone(),
@@ -934,7 +934,7 @@ fn pb_first_varint(fields: &[(u32, u8, u64, &[u8])], num: u32) -> Option<u64> {
 }
 
 /// Reads the extended-metadata audio-files extension (kind 5).
-async fn extended_audio_files(session: &Session, uri: &SpotifyUri) -> Option<AudioFiles> {
+async fn extended_audio_files(session: &Session, uri: &RefUri) -> Option<AudioFiles> {
     let uri_str = uri.to_uri().ok()?;
     // BatchedEntityRequest { entity_request = [{ entity_uri, query = [{ extension_kind=5 }] }] }
     let mut query = Vec::new();
@@ -1055,7 +1055,7 @@ fn playplay_format_code(format: AudioFileFormat) -> u8 {
 /// to; `file_id` identifies the selected object.
 async fn fetch_to_file(
     session: &Session,
-    id: SpotifyId,
+    id: RefId,
     file_id: FileId,
     format: AudioFileFormat,
     path: &Path,
@@ -1173,7 +1173,7 @@ fn write_tags(path: &Path, meta: &Meta, cover: Option<(Vec<u8>, MimeType)>) {
 
 async fn download_uri(
     session: &Session,
-    uri: &SpotifyUri,
+    uri: &RefUri,
     out_dir: &Path,
     want: OutFormat,
     notify: &(dyn Fn(&str) + Send + Sync),
@@ -1185,12 +1185,12 @@ async fn download_uri(
     // alternate edition is used, that edition's id applies.
     let mut key_id = id;
     let (files, meta_base): (AudioFiles, Meta) = match uri {
-        SpotifyUri::Track { .. } => {
+        RefUri::Track { .. } => {
             let t = Track::get(session, uri).await.map_err(|e| e.to_string())?;
             // Items without listed streams may reference alternate editions; use the
             // first alternate with available streams.
             let (t, files) = if t.files.is_empty() && !t.alternatives.is_empty() {
-                let mut chosen: Option<(Track, AudioFiles, SpotifyId)> = None;
+                let mut chosen: Option<(Track, AudioFiles, RefId)> = None;
                 for alt_uri in t.alternatives.iter() {
                     if let Ok(alt) = Track::get(session, alt_uri).await {
                         if !alt.files.is_empty() && best_format(&alt.files).is_some() {
@@ -1261,7 +1261,7 @@ async fn download_uri(
             };
             (files, m)
         }
-        SpotifyUri::Episode { .. } => {
+        RefUri::Episode { .. } => {
             let e = Episode::get(session, uri).await.map_err(|e| e.to_string())?;
             let best_cover = e
                 .covers
@@ -1385,7 +1385,7 @@ fn format_label(f: AudioFileFormat) -> String {
     }
 }
 
-pub async fn download_item(session: &Session, uri: &SpotifyUri, out_dir: &Path, want: OutFormat) -> Result<String, String> {
+pub async fn download_item(session: &Session, uri: &RefUri, out_dir: &Path, want: OutFormat) -> Result<String, String> {
     download_uri(session, uri, out_dir, want, &|m: &str| log::info!("{m}")).await
 }
 
@@ -1558,11 +1558,11 @@ pub async fn download_uri_str(
     want: OutFormat,
     notify: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<String, String> {
-    let uri = SpotifyUri::from_uri(uri_str).map_err(|e| e.to_string())?;
+    let uri = RefUri::from_uri(uri_str).map_err(|e| e.to_string())?;
     download_uri(session, &uri, out_dir, want, notify).await
 }
 
-pub fn uri_from_str(s: &str) -> Option<SpotifyUri> {
+pub fn uri_from_str(s: &str) -> Option<RefUri> {
     parse_url(s)
 }
 
@@ -1631,7 +1631,7 @@ pub async fn library(session: &Session) -> Result<Vec<LibraryItem>, String> {
             let id = id.clone();
             async move {
                 let _permit = sem.acquire().await.ok()?;
-                let uri = SpotifyUri::from_uri(&format!("spotify:playlist:{id}")).ok()?;
+                let uri = RefUri::from_uri(&format!("spotify:playlist:{id}")).ok()?;
                 let (name, count, owner) = match Playlist::get(&session, &uri).await {
                     Ok(p) => (
                         p.name().to_string(),
@@ -1861,7 +1861,7 @@ pub async fn search_tracks(session: &Session, query: &str, limit: usize) -> Resu
     uris.truncate(limit.max(1).min(30));
     let mut out = Vec::new();
     for u in uris {
-        let uri = SpotifyUri::from_uri(&u).map_err(|e| e.to_string())?;
+        let uri = RefUri::from_uri(&u).map_err(|e| e.to_string())?;
         if let Ok(t) = Track::get(session, &uri).await {
             out.push(item_from_track(&t));
         }
@@ -1908,7 +1908,7 @@ mod convert_tests {
     fn wav_and_aiff_conversion_keep_tags_and_cover() {
         // Needs ffmpeg to build the inputs; skip quietly on machines without it.
         let Ok(ff) = which_ffmpeg() else { return };
-        let dir = std::env::temp_dir().join(format!("spotisnatch-convtest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bpm-convtest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -1982,7 +1982,7 @@ mod convert_tests {
     fn ogg_source_converts_to_wav_flac_aiff_without_loss() {
         // Verify decoded PCM is identical across target containers.
         let Ok(ff) = which_ffmpeg() else { return };
-        let dir = std::env::temp_dir().join(format!("spotisnatch-oggtest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bpm-oggtest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("src.ogg");

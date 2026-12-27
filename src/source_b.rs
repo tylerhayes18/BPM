@@ -1,7 +1,7 @@
 //! Source B adapter.
 //!
 //! Transport, session handling and codec processing are implemented in the
-//! `gamdl` Python runtime via `scripts/am_bridge.py`. This module supervises
+//! `gamdl` Python runtime via `scripts/b_worker.py`. This module supervises
 //! that single long-lived worker process and its newline-delimited JSON
 //! request/response channel.
 
@@ -16,8 +16,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot};
 
-pub const VENV_DIR: &str = "am/venv";
-pub const BRIDGE_SCRIPT: &str = "am_bridge.py";
+pub const VENV_DIR: &str = "b/venv";
+pub const BRIDGE_SCRIPT: &str = "b_worker.py";
 
 /// Worker process lifecycle state.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -38,7 +38,7 @@ struct Inner {
     next_id: u64,
 }
 
-pub struct Apple {
+pub struct SourceB {
     config_dir: PathBuf,
     script: PathBuf,
     inner: Mutex<Inner>,
@@ -54,10 +54,10 @@ struct SetupState {
     note: String,
 }
 
-impl Apple {
+impl SourceB {
     pub fn new(config_dir: PathBuf, script: PathBuf) -> Self {
         let (events, _) = broadcast::channel(256);
-        Apple {
+        SourceB {
             config_dir,
             script,
             inner: Mutex::new(Inner {
@@ -81,7 +81,7 @@ impl Apple {
     }
 
     pub fn auth_path(&self) -> PathBuf {
-        self.config_dir.join("apple-auth.json")
+        self.config_dir.join("session-b.json")
     }
 
     pub fn info(&self) -> BridgeInfo {
@@ -160,7 +160,7 @@ impl Apple {
             let py_s = py.to_string_lossy().to_string();
             self.set_note("Creating the Python environment…");
             run_cmd(&py_s, &["-m", "venv", venv.to_string_lossy().as_ref()]).await?;
-            self.set_note("Installing Apple Music components (about 70 MB)…");
+            self.set_note("Installing Python runtime (about 70 MB)…");
             run_cmd(
                 &self.python().to_string_lossy(),
                 &["-m", "pip", "install", "gamdl[widevine]"],
@@ -210,7 +210,7 @@ impl Apple {
         }
         let mut cmd = Command::new(self.python());
         cmd.arg(&self.script)
-            .env("SPOTISNATCH_AM_AUTH", self.auth_path())
+            .env("BPM_B_AUTH", self.auth_path())
             .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -244,7 +244,7 @@ impl Apple {
             let mut lines = BufReader::new(err).lines();
             tokio::spawn(async move {
                 while let Ok(Some(line)) = lines.next_line().await {
-                    log::debug!("am_bridge: {line}");
+                    log::debug!("b_worker: {line}");
                 }
             });
         }

@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Any
 
 import gamdl
-from gamdl.api import AppleMusicApi
+from gamdl.api import CatalogApi as CatalogApi
 from gamdl.download import Downloader, PathFormatter
 from gamdl.drm import Drm
 from gamdl.media import MediaResolver, Song
 from gamdl.media.song.enums import SongCodec
-from gamdl.media.url import AppleMusicUrlInfo
+from gamdl.media.url import CatalogUrlInfo as CatalogUrlInfo
 
 OUT = sys.stdout
 
@@ -38,7 +38,7 @@ def emit(obj: dict[str, Any]) -> None:
 
 
 def log(msg: str) -> None:
-    print(f"[am_bridge] {msg}", file=sys.stderr, flush=True)
+    print(f"[b_worker] {msg}", file=sys.stderr, flush=True)
 
 
 # ------------------------------------------------------------------ helpers
@@ -56,7 +56,7 @@ def cover_url(artwork: dict[str, Any] | None, size: int = 600) -> str | None:
 def item_from_track(attrs: dict[str, Any], item_id: str) -> dict[str, Any]:
     return {
         "id": str(item_id),
-        "uri": f"apple:{item_id}",
+        "uri": f"sb:{item_id}",
         "title": attrs.get("name") or "",
         "artist": attrs.get("artistName") or "",
         "album": attrs.get("albumName") or "",
@@ -71,9 +71,9 @@ def explain_store_401(exc: Exception) -> str:
     text = str(exc)
     if "HTTP 401" not in text:
         return text
-    return ("This account has no active Apple Music entitlement. "
+    return ("This account has no active entitlement. "
             "Sign in with the account that holds one. "
-            "(Store returned HTTP 401: No Active Apple Music Subscription)")
+            "(Store returned HTTP 401: No Active Subscription)")
 
 
 def clean_title(s: str) -> str:
@@ -83,7 +83,7 @@ def clean_title(s: str) -> str:
 class Bridge:
     def __init__(self, state_path: Path) -> None:
         self.state_path = state_path
-        self.api: AppleMusicApi | None = None
+        self.api: CatalogApi | None = None
         self.api_lock = asyncio.Lock()
         self.login_state: str | None = None  # pending | need_credentials | need_2fa | done | error:...
         self.creds_future: asyncio.Future | None = None
@@ -118,7 +118,7 @@ class Bridge:
 
     async def _do_silent_connect(self) -> bool:
         try:
-            api = await AppleMusicApi.from_apple_auth(self.state_path)
+            api = await CatalogApi.from_apple_auth(self.state_path)
         except Exception as e:  # noqa: BLE001
             msg = explain_store_401(e)
             self.last_error = msg
@@ -127,7 +127,7 @@ class Bridge:
         self._adopt(api)
         return True
 
-    def _adopt(self, api: AppleMusicApi) -> None:
+    def _adopt(self, api: CatalogApi) -> None:
         self.api = api
         self.storefront = getattr(api, "storefront", None) or "us"
         info = getattr(api, "account_info", None) or {}
@@ -171,7 +171,7 @@ class Bridge:
 
             async def run() -> None:
                 try:
-                    api = await AppleMusicApi.from_apple_auth(
+                    api = await CatalogApi.from_apple_auth(
                         self.state_path,
                         get_credentials=self._prompt_credentials,
                         get_2fa_code=self._prompt_2fa,
@@ -213,7 +213,7 @@ class Bridge:
                     pass
                 self.api = None
             try:
-                await AppleMusicApi.logout_apple_auth(self.state_path)
+                await CatalogApi.logout_apple_auth(self.state_path)
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": str(e)[:200]}
             self.login_state = None
@@ -276,7 +276,7 @@ class Bridge:
     # ------------------------------------------------------------- preview ----
 
     async def preview(self, url: str) -> dict[str, Any]:
-        if url.startswith("apple:"):
+        if url.startswith("sb:"):
             song_id = url.split(":", 1)[1]
             api = await self._api_public()
             j = await api.get_song(song_id, extend="extendedAssetUrls", include="lyrics,albums")
@@ -284,7 +284,7 @@ class Bridge:
             at = data.get("attributes") or {}
             item = item_from_track(at, data.get("id", ""))
             return {"ok": True, "kind": "song", "title": f"{item['artist']} — {item['title']}", "cover": item["cover"], "total": 1, "items": [item]}
-        if url.startswith("apple:libplaylist:"):
+        if url.startswith("sb:libplaylist:"):
             pl_id = url.split(":", 2)[2]
             api = await self._needs_account()
             meta = await api.get_library_playlist(pl_id, include="", limit=1)
@@ -297,7 +297,7 @@ class Bridge:
                 cid = str(cat[0].get("id")) if cat and isinstance(cat[0], dict) and cat[0].get("id") else str(tr.get("id", ""))
                 items.append(item_from_track(a2, cid))
             return {"ok": True, "kind": "playlist", "title": at.get("name") or "Playlist", "cover": cover_url(at.get("artwork")), "total": len(items), "items": items}
-        if url == "apple:libsongs":
+        if url == "sb:libsongs":
             api = await self._needs_account()
             items = []
             async for tr in api.iter_library_songs(limit=100):
@@ -309,7 +309,7 @@ class Bridge:
                 item = item_from_track(at, cid)
                 items.append(item)
             return {"ok": True, "kind": "playlist", "title": "Library Songs", "cover": None, "total": len(items), "items": items}
-        info = AppleMusicUrlInfo.parse(url)
+        info = CatalogUrlInfo.parse(url)
         storefront = self.storefront
         if info.kind == "song" and info.sub_id is None and info.media_id:
             api = await self._api_public()
@@ -391,7 +391,7 @@ class Bridge:
             count += 1
             items.append({
                 "id": pl.get("id", ""),
-                "uri": f"apple:libplaylist:{pl.get('id','')}",
+                "uri": f"sb:libplaylist:{pl.get('id','')}",
                 "title": at.get("name") or "",
                 "artist": at.get("curatorName") or "Your Library",
                 "cover": cover_url(at.get("artwork")),
@@ -407,7 +407,7 @@ class Bridge:
             log(f"library songs count failed: {e}")
         items.insert(0, {
             "id": "libsongs",
-            "uri": "apple:libsongs",
+            "uri": "sb:libsongs",
             "title": "Library Songs",
             "artist": f"{songs} song{'s' if songs != 1 else ''}" if songs else "Your Library",
             "cover": None,
@@ -445,18 +445,18 @@ class Bridge:
                     break
                 res = MediaResolver(api)
                 songs: list = []
-                if url.startswith("apple:libplaylist:"):
+                if url.startswith("sb:libplaylist:"):
                     pl_id = url.split(":", 2)[2]
                     async for m in res.from_playlist(pl_id, is_library=True, select_all=True):
                         if isinstance(m, Song):
                             songs.append(m)
-                elif url == "apple:libsongs":
+                elif url == "sb:libsongs":
                     from gamdl.media import Media
                     async for tr in api.iter_library_songs(limit=100):
                         m = Media.from_metadata(tr, api=api)
                         if isinstance(m, Song):
                             songs.append(m)
-                elif url.startswith("apple:"):
+                elif url.startswith("sb:"):
                     song_id = url.split(":", 1)[1]
                     async for m in res.from_song(song_id):
                         if isinstance(m, Song):
@@ -758,15 +758,15 @@ class Bridge:
         except Exception:  # noqa: BLE001
             return getattr(song, "id", "")
 
-    async def _api_public(self) -> AppleMusicApi:
+    async def _api_public(self) -> CatalogApi:
         """Returns the authenticated API client or a public token client."""
         if self.api is not None:
             return self.api
         if self._public_api is None:
-            self._public_api = await AppleMusicApi._from_tokens(storefront=self.storefront or "us", language="en-US")
+            self._public_api = await CatalogApi._from_tokens(storefront=self.storefront or "us", language="en-US")
         return self._public_api
 
-    async def _needs_account(self) -> AppleMusicApi:
+    async def _needs_account(self) -> CatalogApi:
         if self.api is None:
             ok = await self.try_silent_connect()
             if not ok:
@@ -774,11 +774,11 @@ class Bridge:
         assert self.api is not None
         return self.api
 
-    _public_api: AppleMusicApi | None = None
+    _public_api: CatalogApi | None = None
 
 
 async def main() -> None:
-    state_path = Path(os.environ.get("SPOTISNATCH_AM_AUTH", "") or (Path.home() / ".config" / "spotisnatch" / "apple-auth.json"))
+    state_path = Path(os.environ.get("BPM_B_AUTH", "") or (Path.home() / ".config" / "bpm" / "session-b.json"))
     state_path.parent.mkdir(parents=True, exist_ok=True)
     bridge = Bridge(state_path)
     # Try a saved session quietly on startup.

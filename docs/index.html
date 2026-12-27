@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>SpotiSnatch for Mac</title>
+<title>BPM for Mac</title>
 <link rel="icon" href="icon.svg">
 <style>
 :root{--ink:#0b0d0c;--text:#e9efeb;--dim:#9bb0a6;--line:#2b3a33;--green:#1ed760;--on-green:#05200f;color-scheme:dark}
@@ -34,6 +34,7 @@ h2{margin:0 0 6px;font-size:19px;letter-spacing:-.01em}
 .first p{margin:0 0 14px;color:var(--dim)}
 ol{margin:0;padding-left:22px}li{padding:4px 0 4px 6px}li::marker{color:var(--green);font-weight:700}
 footer{padding-top:44px!important;padding-bottom:36px!important;color:var(--dim);font-size:14.5px}
+.tag{margin:10px 0 0;color:var(--dim);font-size:18px}
 footer a{color:var(--text)}
 @media (max-width:600px){
   .staff{height:200px;background-size:100% 130px;background-image:repeating-linear-gradient(var(--line) 0 2px,transparent 2px 32px);background-position:0 35px}
@@ -46,31 +47,32 @@ footer a{color:var(--text)}
 <body>
 <div class="staff"><div class="wrap"><img src="icon.svg" alt=""></div></div>
 <main class="wrap">
-  <h1>SpotiSnatch</h1>
+  <h1>BPM</h1>
+  <p class="tag">A local media sync tool for macOS.</p>
   <div class="row">
-    <a class="get" id="get" href="https://github.com/tylerhayes18/SpotiSnatch/releases/latest/download/SpotiSnatch.pkg">Download for Mac</a>
+    <a class="get" id="get" href="https://github.com/tylerhayes18/BPM/releases/latest/download/BPM.pkg">Download for Mac</a>
     <div class="meta"><b id="ver">Latest version</b><span id="info">macOS 13 or later</span></div>
   </div>
   <section class="first">
     <h2>Installing it</h2>
-    <p>Your Mac will block the installer the first time, because it isn't registered with Apple. Steps 2 and 3 get past that.</p>
+    <p>Your Mac will block the installer the first time, because it isn't notarized. Steps 2 and 3 get past that.</p>
     <ol>
-      <li>Open the download, SpotiSnatch.pkg.</li>
+      <li>Open the download, BPM.pkg.</li>
       <li>When your Mac blocks it, click Done.</li>
       <li>Open System Settings, then Privacy &amp; Security. Scroll down and click Open Anyway.</li>
-      <li>Click through the installer. SpotiSnatch goes in Applications and opens for you.</li>
-      <li>Sign in with your Spotify account.</li>
+      <li>Click through the installer. BPM goes in Applications and opens for you.</li>
+      <li>Sign in with your account.</li>
     </ol>
   </section>
 </main>
-<footer class="wrap"><a href="https://github.com/tylerhayes18/SpotiSnatch">Source on GitHub</a></footer>
+<footer class="wrap"><a href="https://github.com/tylerhayes18/BPM">Source on GitHub</a></footer>
 <script>
 // Show the newest release. If GitHub can't be reached the button still works.
-fetch("https://api.github.com/repos/tylerhayes18/SpotiSnatch/releases/latest")
+fetch("https://api.github.com/repos/tylerhayes18/BPM/releases/latest")
   .then(r => r.ok ? r.json() : Promise.reject())
   .then(d => {
     document.getElementById("ver").textContent = "Version " + d.tag_name.replace(/^v/, "");
-    const pkg = d.assets.find(a => a.name === "SpotiSnatch.pkg");
+    const pkg = d.assets.find(a => a.name === "BPM.pkg");
     const day = new Date(d.published_at).toLocaleDateString(undefined, {month: "long", day: "numeric", year: "numeric"});
     document.getElementById("info").textContent =
       day + (pkg ? " · " + Math.round(pkg.size / 1e6) + " MB" : "") + " · macOS 13 or later";

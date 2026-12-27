@@ -1,15 +1,15 @@
-// SpotiSnatch launcher: ensures the local server is running, opens the
-// loopback interface in the default browser, and forwards spotisnatch:// URLs.
+// BPM launcher: ensures the local server is running, opens the
+// loopback interface in the default browser, and forwards bpm:// URLs.
 import AppKit
 import Foundation
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
-let bin = "\(home)/.local/bin/spotisnatch"
+let bin = "\(home)/.local/bin/bpm"
 let port = 7891
 let base = URL(string: "http://127.0.0.1:\(port)")!
 
 func logLine(_ s: String) {
-    let p = "\(home)/Library/Logs/spotisnatch-app.log"
+    let p = "\(home)/Library/Logs/bpm-app.log"
     let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
     if let h = FileHandle(forWritingAtPath: p) {
         h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
@@ -35,7 +35,7 @@ func serverUp() -> Bool {
 /// canonical path unless the existing copy is at least as new.
 func installBundledServer() {
     let fm = FileManager.default
-    let src = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/spotisnatch")
+    let src = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/bpm")
     guard fm.fileExists(atPath: src.path),
           let bundled = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
     if installedVersion().compare(bundled, options: .numeric) != .orderedAscending { return }
@@ -80,8 +80,8 @@ func ensureServer() {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: bin)
     p.arguments = ["serve", "--no-open"]
-    p.standardOutput = FileHandle(forWritingAtPath: "\(home)/Library/Logs/spotisnatch.log")
-    p.standardError = FileHandle(forWritingAtPath: "\(home)/Library/Logs/spotisnatch.log")
+    p.standardOutput = FileHandle(forWritingAtPath: "\(home)/Library/Logs/bpm.log")
+    p.standardError = FileHandle(forWritingAtPath: "\(home)/Library/Logs/bpm.log")
     do {
         try p.run()
         logLine("started server pid=\(p.processIdentifier)")
@@ -109,7 +109,7 @@ func postLink(_ link: String) {
 }
 
 func handleURL(_ url: URL) {
-    let link = url.absoluteString.replacingOccurrences(of: "spotisnatch://", with: "")
+    let link = url.absoluteString.replacingOccurrences(of: "bpm://", with: "")
     logLine("handleURL \(url.absoluteString)")
     ensureServer()
     postLink(link)

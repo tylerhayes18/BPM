@@ -1,13 +1,13 @@
-//! spotisnatch — local media sync daemon.
+//! bpm — local media sync daemon.
 //!
 //! Exposes a loopback HTTP control plane that mirrors catalog metadata and
 //! writes the corresponding media objects to the local output directory.
 
-mod apple;
+mod source_b;
 mod engine;
 
 /// Embedded IPC worker source; materialised to the config directory at startup.
-const AM_BRIDGE_SRC: &str = include_str!("../scripts/am_bridge.py");
+const WORKER_SRC: &str = include_str!("../scripts/b_worker.py");
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -22,15 +22,15 @@ use clap::{Parser, Subcommand};
 use librespot::core::authentication::Credentials;
 use librespot::core::cache::Cache;
 use librespot::core::config::SessionConfig;
-use librespot::core::{Session, SpotifyUri};
+use librespot::core::{Session, SpotifyUri as RefUri};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-const DEFAULT_OUT: &str = "~/Music/SpotiSnatch";
+const DEFAULT_OUT: &str = "~/Music/BPM";
 
 #[derive(Parser)]
-#[command(name = "spotisnatch", about = "Local media sync daemon", version)]
+#[command(name = "bpm", about = "Local media sync daemon", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -63,17 +63,17 @@ enum Cmd {
     Outdir,
     /// Print the installed version
     Version,
-    /// Handle a spotisnatch:// URL (used as macOS URL handler)
+    /// Handle a bpm:// URL (used as macOS URL handler)
     Url { url: String },
     /// Install the auxiliary Python runtime into the config directory
-    SetupApple,
+    SetupSource,
 }
 
 fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs_home().join(".config"));
-    base.join("spotisnatch")
+    base.join("bpm")
 }
 
 fn dirs_home() -> PathBuf {
@@ -85,7 +85,7 @@ fn dirs_home() -> PathBuf {
 fn out_dir(cli_out: &Option<String>) -> PathBuf {
     match cli_out {
         Some(p) => expand_tilde(p),
-        None => match std::env::var("SPOTISNATCH_OUT") {
+        None => match std::env::var("BPM_OUT") {
             Ok(p) if !p.is_empty() => expand_tilde(&p),
             _ => expand_tilde(DEFAULT_OUT),
         },
@@ -178,34 +178,34 @@ struct Job {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Settings {
     /// Default container for source A: original | wav | flac | aiff
-    #[serde(default = "d_spotify_fmt")]
-    spotify_format: String,
+    #[serde(default = "d_source_a_fmt")]
+    source_a_format: String,
     /// Default container for source B: wav | flac | aiff | original
-    #[serde(default = "d_apple_fmt")]
-    apple_format: String,
+    #[serde(default = "d_source_b_fmt")]
+    source_b_format: String,
     /// Output directory override; empty uses the compiled default.
     #[serde(default)]
     out_dir: String,
     /// Prefer lossless codec when both codec classes are offered.
     #[serde(default = "d_true")]
-    apple_lossless: bool,
+    source_b_lossless: bool,
     /// Retain the source container alongside the converted output.
     #[serde(default)]
-    keep_original_apple: bool,
+    keep_original_source_b: bool,
 }
 
-fn d_spotify_fmt() -> String { "original".into() }
-fn d_apple_fmt() -> String { "wav".into() }
+fn d_source_a_fmt() -> String { "original".into() }
+fn d_source_b_fmt() -> String { "wav".into() }
 fn d_true() -> bool { true }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            spotify_format: d_spotify_fmt(),
-            apple_format: d_apple_fmt(),
+            source_a_format: d_source_a_fmt(),
+            source_b_format: d_source_b_fmt(),
             out_dir: String::new(),
-            apple_lossless: true,
-            keep_original_apple: false,
+            source_b_lossless: true,
+            keep_original_source_b: false,
         }
     }
 }
@@ -233,8 +233,8 @@ impl Settings {
             let v = v.trim().to_ascii_lowercase();
             if allowed.contains(&v.as_str()) { v } else { d.to_string() }
         };
-        self.spotify_format = ok(&self.spotify_format, &["original", "wav", "flac", "aiff"], "original");
-        self.apple_format = ok(&self.apple_format, &["original", "wav", "flac", "aiff"], "wav");
+        self.source_a_format = ok(&self.source_a_format, &["original", "wav", "flac", "aiff"], "original");
+        self.source_b_format = ok(&self.source_b_format, &["original", "wav", "flac", "aiff"], "wav");
         self.out_dir = self.out_dir.trim().to_string();
         self
     }
@@ -245,17 +245,17 @@ impl Settings {
             expand_tilde(&self.out_dir)
         }
     }
-    fn spotify_out(&self) -> engine::OutFormat {
-        engine::OutFormat::from_str(&self.spotify_format)
+    fn source_a_out(&self) -> engine::OutFormat {
+        engine::OutFormat::from_str(&self.source_a_format)
     }
-    fn apple_out(&self) -> engine::OutFormat {
-        engine::OutFormat::from_str(&self.apple_format)
+    fn source_b_out(&self) -> engine::OutFormat {
+        engine::OutFormat::from_str(&self.source_b_format)
     }
 }
 
 /// Build version string (from CARGO_PKG_VERSION).
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const REPO: &str = "tylerhayes18/SpotiSnatch";
+const REPO: &str = "tylerhayes18/BPM";
 
 /// Background release-check interval, seconds (6 requests/hour).
 const UPDATE_EVERY_SECS: u64 = 600;
@@ -282,10 +282,10 @@ struct AppState {
     /// Worker channel for source A jobs.
     tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
     /// Worker channel for source B jobs (independent queue).
-    apple_tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
+    source_b_tx: mpsc::UnboundedSender<(u64, String, engine::OutFormat)>,
     login_state: Arc<Mutex<Option<String>>>,
-    apple: Arc<apple::Apple>,
-    apple_login: Arc<Mutex<Option<String>>>,
+    source_b: Arc<source_b::SourceB>,
+    source_b_login: Arc<Mutex<Option<String>>>,
     update: Arc<Mutex<UpdateInfo>>,
 }
 
@@ -408,18 +408,18 @@ fn load_jobs(state: &AppState) {
 
 /// Dispatch a job record to the worker channel for its source.
 fn send_job(state: &AppState, id: u64, url: String, want: engine::OutFormat) -> Result<(), ()> {
-    let is_apple = service_of(&url) == "apple";
-    let tx = if is_apple { &state.apple_tx } else { &state.tx };
+    let is_source_b = service_of(&url) == "sb";
+    let tx = if is_source_b { &state.source_b_tx } else { &state.tx };
     tx.send((id, url, want)).map_err(|_| ())
 }
 
 /// Classifies a URI reference by source.
 fn service_of(url: &str) -> &'static str {
     let u = url.trim().to_ascii_lowercase();
-    if u.starts_with("apple:") || u.contains("music.apple.com") || u.contains("classical.music.apple.com") {
-        "apple"
+    if u.starts_with("sb:") || u.contains("music.apple.com") || u.contains("classical.music.apple.com") {
+        "sb"
     } else {
-        "spotify"
+        "sa"
     }
 }
 
@@ -444,7 +444,7 @@ async fn run_job(state: AppState, id: u64, url: String, want: engine::OutFormat)
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         waited += 1;
     };
-    let uri: SpotifyUri = match engine::parse_url(&url) {
+    let uri: RefUri = match engine::parse_url(&url) {
         Some(u) => u,
         None => {
             set_status(&state, id, "failed");
@@ -557,22 +557,22 @@ async fn worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, e
 }
 
 /// Worker loop for source B jobs.
-async fn apple_worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
+async fn source_b_worker(state: AppState, mut rx: mpsc::UnboundedReceiver<(u64, String, engine::OutFormat)>) {
     while let Some((id, url, want)) = rx.recv().await {
-        run_apple_job(state.clone(), id, url, want).await;
+        run_source_b_job(state.clone(), id, url, want).await;
     }
 }
 
-// ------------------------------------------------------------------ apple music
+// ------------------------------------------------------------------ source B
 
 /// Maps IPC worker events into the job log and session state.
-fn spawn_apple_event_pump(state: AppState) {
-    let mut rx = state.apple.subscribe();
+fn spawn_source_b_event_pump(state: AppState) {
+    let mut rx = state.source_b.subscribe();
     tokio::spawn(async move {
         // Query the worker status once at startup to pick up a cached session.
         loop {
             match rx.recv().await {
-                Ok(ev) => handle_apple_event(&state, &ev),
+                Ok(ev) => handle_source_b_event(&state, &ev),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             }
@@ -580,24 +580,24 @@ fn spawn_apple_event_pump(state: AppState) {
     });
 }
 
-fn handle_apple_event(state: &AppState, ev: &Value) {
+fn handle_source_b_event(state: &AppState, ev: &Value) {
     let name = ev.get("event").and_then(|x| x.as_str()).unwrap_or("");
     match name {
         "bridge_exited" => {
             log::info!("source B worker exited");
         }
         "login_need_credentials" => {
-            *state.apple_login.lock().unwrap() = Some("need_credentials".into());
+            *state.source_b_login.lock().unwrap() = Some("need_credentials".into());
         }
         "login_need_2fa" => {
-            *state.apple_login.lock().unwrap() = Some("need_2fa".into());
+            *state.source_b_login.lock().unwrap() = Some("need_2fa".into());
         }
         "login_done" => {
-            *state.apple_login.lock().unwrap() = Some("done".into());
+            *state.source_b_login.lock().unwrap() = Some("done".into());
         }
         "login_error" => {
             let msg = ev.get("message").and_then(|x| x.as_str()).unwrap_or("sign-in failed");
-            *state.apple_login.lock().unwrap() = Some(format!("error: {msg}"));
+            *state.source_b_login.lock().unwrap() = Some(format!("error: {msg}"));
         }
         "download_plan" | "download_item" | "download_done_item" | "download_item_error"
         | "download_finished" | "download_error" | "download_progress" => {
@@ -692,24 +692,24 @@ fn handle_apple_event(state: &AppState, ev: &Value) {
 }
 
 /// Runs a source B job: ensures the IPC worker is running and submits the request.
-async fn run_apple_job(state: AppState, id: u64, url: String, want: engine::OutFormat) {
-    if !state.apple.python().exists() {
+async fn run_source_b_job(state: AppState, id: u64, url: String, want: engine::OutFormat) {
+    if !state.source_b.python().exists() {
         set_status(&state, id, "failed");
         push_line(&state, id, "❌ Source B runtime is still provisioning. Wait a moment and retry.".into());
         return;
     }
-    if let Err(e) = state.apple.ensure_running().await {
+    if let Err(e) = state.source_b.ensure_running().await {
         set_status(&state, id, "failed");
         push_line(&state, id, format!("❌ Source B worker: {e}"));
         return;
     }
     // Require an authenticated session before resolving.
-    match state.apple.call("status", json!({})).await {
+    match state.source_b.call("status", json!({})).await {
         Ok(st) => {
             let authed = st.get("authed").and_then(|x| x.as_bool()).unwrap_or(false);
             if !authed {
                 set_status(&state, id, "failed");
-                push_line(&state, id, "❌ No active source B session. Sign in on the Apple Music tab, then retry.".into());
+                push_line(&state, id, "❌ No active source B session. Sign in on the Source B tab, then retry.".into());
                 return;
             }
         }
@@ -725,11 +725,11 @@ async fn run_apple_job(state: AppState, id: u64, url: String, want: engine::OutF
     let urls = vec![url.clone()];
     let (lossless, keep_original) = {
         let s = state.settings.lock().unwrap();
-        (s.apple_lossless, s.keep_original_apple)
+        (s.source_b_lossless, s.keep_original_source_b)
     };
     let codecs: Vec<&str> = if lossless { vec!["alac", "aac"] } else { vec!["aac"] };
     match state
-        .apple
+        .source_b
         .call(
             "download",
             json!({
@@ -783,9 +783,9 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
         }
     }
     for part in parts {
-        let is_apple = service_of(&part) == "apple";
-        if is_apple {
-            if !valid_apple_link(&part) {
+        let is_source_b = service_of(&part) == "sb";
+        if is_source_b {
+            if !valid_source_b_link(&part) {
                 let id = new_job(&st, &part, &part);
                 set_status(&st, id, "failed");
                 push_line(&st, id, format!("❌ Invalid source B reference: {part}"));
@@ -800,11 +800,11 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
             continue;
         }
         // Seed the job title from the URI where possible.
-        let title = if is_apple { apple_friendly_title(&part) } else { friendly_title(&part) };
+        let title = if is_source_b { source_b_friendly_title(&part) } else { friendly_title(&part) };
         // Resolve container: explicit request value, else the source default.
         let want = match requested.as_deref() {
             Some(f) if f != "default" && !f.is_empty() => engine::OutFormat::from_str(f),
-            _ => if is_apple { settings.apple_out() } else { settings.spotify_out() },
+            _ => if is_source_b { settings.source_b_out() } else { settings.source_a_out() },
         };
         let id = new_job(&st, &part, &title);
         with_job(&st, id, |j| j.format = want.as_str().to_string());
@@ -815,9 +815,9 @@ async fn api_download(State(st): State<AppState>, Json(req): Json<DownloadReq>) 
 }
 
 /// Validates the shape of a source B reference before enqueueing.
-fn valid_apple_link(link: &str) -> bool {
+fn valid_source_b_link(link: &str) -> bool {
     let u = link.trim();
-    if let Some(rest) = u.strip_prefix("apple:") {
+    if let Some(rest) = u.strip_prefix("sb:") {
         if rest == "libsongs" || rest.starts_with("libplaylist:") {
             return true;
         }
@@ -828,9 +828,9 @@ fn valid_apple_link(link: &str) -> bool {
         || u.starts_with("http://music.apple.com/")
 }
 
-fn apple_friendly_title(link: &str) -> String {
-    if let Some(rest) = link.trim().strip_prefix("apple:") {
-        return format!("Apple song {rest}");
+fn source_b_friendly_title(link: &str) -> String {
+    if let Some(rest) = link.trim().strip_prefix("sb:") {
+        return format!("item {rest}");
     }
     let parts: Vec<&str> = link.split('/').filter(|x| !x.is_empty()).collect();
     if let Some(i) = parts.iter().position(|p| matches!(*p, "album" | "playlist" | "song" | "artist")) {
@@ -841,17 +841,17 @@ fn apple_friendly_title(link: &str) -> String {
 
 fn friendly_title(link: &str) -> String {
     match engine::parse_url(link) {
-        Some(SpotifyUri::Track { id }) => format!("track {}", id.to_base62().unwrap_or_default()),
-        Some(SpotifyUri::Album { id }) => format!("album {}", id.to_base62().unwrap_or_default()),
-        Some(SpotifyUri::Playlist { id, .. }) => format!("playlist {}", id.to_base62().unwrap_or_default()),
-        Some(SpotifyUri::Artist { id }) => format!("artist {}", id.to_base62().unwrap_or_default()),
+        Some(RefUri::Track { id }) => format!("track {}", id.to_base62().unwrap_or_default()),
+        Some(RefUri::Album { id }) => format!("album {}", id.to_base62().unwrap_or_default()),
+        Some(RefUri::Playlist { id, .. }) => format!("playlist {}", id.to_base62().unwrap_or_default()),
+        Some(RefUri::Artist { id }) => format!("artist {}", id.to_base62().unwrap_or_default()),
         _ => link.to_string(),
     }
 }
 
 async fn api_cancel(State(st): State<AppState>) -> Json<Value> {
     engine::request_cancel();
-    st.apple.send("cancel", json!({})).await.ok();
+    st.source_b.send("cancel", json!({})).await.ok();
     Json(json!({"ok": true}))
 }
 
@@ -959,7 +959,7 @@ async fn api_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) ->
                 .filter(|v| v.get("downloaded").and_then(|x| x.as_bool()).unwrap_or(false))
                 .count();
             let uri_out = match &uri {
-                SpotifyUri::Unknown { kind: k, id } if k == "collection" => {
+                RefUri::Unknown { kind: k, id } if k == "collection" => {
                     format!("spotify:user:{id}:collection")
                 }
                 u => u.to_uri().unwrap_or_default(),
@@ -1108,7 +1108,7 @@ async fn api_reveal(State(st): State<AppState>, Json(req): Json<FileReq>) -> Jso
     }
 }
 
-/// Current playback state from the desktop client (AppleScript).
+/// Current playback state from the desktop client.
 async fn api_now_playing() -> Json<Value> {
     let script = r#"tell application "System Events" to set sp to (name of processes) contains "Spotify"
 if sp then
@@ -1127,22 +1127,22 @@ end if"#;
         Ok(Ok(o)) if o.status.success() => {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             if s == "NOT_RUNNING" {
-                Json(json!({"ok": false, "error": "Spotify desktop app isn't open."}))
+                Json(json!({"ok": false, "error": "Source A desktop client isn't open."}))
             } else if s == "STOPPED" {
-                Json(json!({"ok": false, "error": "Nothing is playing in Spotify."}))
+                Json(json!({"ok": false, "error": "Nothing is playing in the Source A client."}))
             } else {
                 let mut parts = s.splitn(3, '\t');
                 let url = parts.next().unwrap_or("").trim().to_string();
                 let artist = parts.next().unwrap_or("").trim().to_string();
                 let title = parts.next().unwrap_or("").trim().to_string();
                 if url.is_empty() {
-                    Json(json!({"ok": false, "error": "Couldn't read the current track from Spotify."}))
+                    Json(json!({"ok": false, "error": "Couldn't read the current item from the Source A client."}))
                 } else {
                     Json(json!({"ok": true, "url": url, "artist": artist, "title": title}))
                 }
             }
         }
-        _ => Json(json!({"ok": false, "error": "Could not talk to Spotify (allow Automation for spotisnatch if macOS asks)."})),
+        _ => Json(json!({"ok": false, "error": "Could not reach the desktop client (allow Automation for bpm if macOS asks)."})),
     }
 }
 
@@ -1180,12 +1180,12 @@ async fn guard(
     next.run(req).await
 }
 
-// ------------------------------------------------------------------ apple API
+// ------------------------------------------------------------------ source B API
 
 /// Source B runtime state: worker installed/running/session.
-async fn api_apple_status(State(st): State<AppState>) -> Json<Value> {
-    let info = st.apple.info();
-    let login = st.apple_login.lock().unwrap().clone();
+async fn api_source_b_status(State(st): State<AppState>) -> Json<Value> {
+    let info = st.source_b.info();
+    let login = st.source_b_login.lock().unwrap().clone();
     let mut out = json!({
         "venv_ready": info.venv_ready,
         "running": info.running,
@@ -1196,7 +1196,7 @@ async fn api_apple_status(State(st): State<AppState>) -> Json<Value> {
     });
     if info.venv_ready {
         // Query the worker; it restores any saved session lazily.
-        if let Ok(v) = st.apple.call("status", json!({})).await {
+        if let Ok(v) = st.source_b.call("status", json!({})).await {
             out["authed"] = v.get("authed").cloned().unwrap_or(json!(false));
             out["storefront"] = v.get("storefront").cloned().unwrap_or(Value::Null);
             out["subscription"] = v.get("subscription").cloned().unwrap_or(json!(false));
@@ -1214,61 +1214,61 @@ async fn api_apple_status(State(st): State<AppState>) -> Json<Value> {
     Json(out)
 }
 
-async fn api_apple_setup(State(st): State<AppState>) -> Json<Value> {
-    st.apple.start_setup();
+async fn api_source_b_setup(State(st): State<AppState>) -> Json<Value> {
+    st.source_b.start_setup();
     Json(json!({"ok": true}))
 }
 
-async fn api_apple_login_start(State(st): State<AppState>) -> Json<Value> {
-    if !st.apple.python().exists() {
+async fn api_source_b_login_start(State(st): State<AppState>) -> Json<Value> {
+    if !st.source_b.python().exists() {
         return Json(json!({"ok": false, "error": "Runtime is still provisioning"}));
     }
-    *st.apple_login.lock().unwrap() = Some("pending".into());
-    match st.apple.call("login_start", json!({})).await {
+    *st.source_b_login.lock().unwrap() = Some("pending".into());
+    match st.source_b.call("login_start", json!({})).await {
         Ok(_) => Json(json!({"ok": true})),
         Err(e) => {
-            *st.apple_login.lock().unwrap() = Some(format!("error: {e}"));
+            *st.source_b_login.lock().unwrap() = Some(format!("error: {e}"));
             Json(json!({"ok": false, "error": e}))
         }
     }
 }
 
 #[derive(Deserialize)]
-struct AppleCredReq {
+struct SourceBCredReq {
     email: String,
     password: String,
 }
-async fn api_apple_login_cred(State(st): State<AppState>, Json(req): Json<AppleCredReq>) -> Json<Value> {
-    *st.apple_login.lock().unwrap() = Some("pending".into());
-    match st.apple.call("login_cred", json!({"email": req.email, "password": req.password})).await {
+async fn api_source_b_login_cred(State(st): State<AppState>, Json(req): Json<SourceBCredReq>) -> Json<Value> {
+    *st.source_b_login.lock().unwrap() = Some("pending".into());
+    match st.source_b.call("login_cred", json!({"email": req.email, "password": req.password})).await {
         Ok(_) => Json(json!({"ok": true})),
         Err(e) => Json(json!({"ok": false, "error": e})),
     }
 }
 
 #[derive(Deserialize)]
-struct AppleCodeReq {
+struct SourceBCodeReq {
     code: String,
 }
-async fn api_apple_login_2fa(State(st): State<AppState>, Json(req): Json<AppleCodeReq>) -> Json<Value> {
-    *st.apple_login.lock().unwrap() = Some("pending".into());
-    match st.apple.call("login_2fa", json!({"code": req.code})).await {
+async fn api_source_b_login_2fa(State(st): State<AppState>, Json(req): Json<SourceBCodeReq>) -> Json<Value> {
+    *st.source_b_login.lock().unwrap() = Some("pending".into());
+    match st.source_b.call("login_2fa", json!({"code": req.code})).await {
         Ok(_) => Json(json!({"ok": true})),
         Err(e) => Json(json!({"ok": false, "error": e})),
     }
 }
 
-async fn api_apple_logout(State(st): State<AppState>) -> Json<Value> {
-    let _ = st.apple.call("logout", json!({})).await;
-    *st.apple_login.lock().unwrap() = None;
+async fn api_source_b_logout(State(st): State<AppState>) -> Json<Value> {
+    let _ = st.source_b.call("logout", json!({})).await;
+    *st.source_b_login.lock().unwrap() = None;
     Json(json!({"ok": true}))
 }
 
-async fn api_apple_search(State(st): State<AppState>, Query(req): Query<SearchReq>) -> Json<Value> {
-    if !st.apple.python().exists() {
+async fn api_source_b_search(State(st): State<AppState>, Query(req): Query<SearchReq>) -> Json<Value> {
+    if !st.source_b.python().exists() {
         return Json(json!({"ok": false, "error": "Runtime is still provisioning", "songs": [], "albums": [], "playlists": [], "artists": []}));
     }
-    match st.apple.call("search", json!({"q": req.q})).await {
+    match st.source_b.call("search", json!({"q": req.q})).await {
         Ok(v) => {
             let mut out = v;
             if let Some(o) = out.as_object_mut() { o.insert("ok".into(), json!(true)); }
@@ -1278,18 +1278,18 @@ async fn api_apple_search(State(st): State<AppState>, Query(req): Query<SearchRe
     }
 }
 
-async fn api_apple_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) -> Json<Value> {
-    if !st.apple.python().exists() {
+async fn api_source_b_preview(State(st): State<AppState>, Query(q): Query<PreviewReq>) -> Json<Value> {
+    if !st.source_b.python().exists() {
         return Json(json!({"ok": false, "error": "Runtime is still provisioning"}));
     }
-    let url = if q.url.starts_with("apple:") {
+    let url = if q.url.starts_with("sb:") {
         // Normalise a bare identifier into a resource reference.
-        let id = q.url.trim_start_matches("apple:");
-        format!("apple:{id}")
+        let id = q.url.trim_start_matches("sb:");
+        format!("sb:{id}")
     } else {
         q.url.clone()
     };
-    match st.apple.call("preview", json!({"url": url})).await {
+    match st.source_b.call("preview", json!({"url": url})).await {
         Ok(mut v) => {
             // Annotate items already present in the local index.
             let out_dir = st.out_dir();
@@ -1330,17 +1330,17 @@ fn v_total(v: &Value) -> usize {
     v.get("items").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0)
 }
 
-async fn api_apple_library(State(st): State<AppState>) -> Json<Value> {
-    if !st.apple.python().exists() {
+async fn api_source_b_library(State(st): State<AppState>) -> Json<Value> {
+    if !st.source_b.python().exists() {
         return Json(json!({"ok": false, "error": "Runtime is still provisioning"}));
     }
-    match st.apple.call("library", json!({})).await {
+    match st.source_b.call("library", json!({})).await {
         Ok(v) => Json(v),
         Err(e) => Json(json!({"ok": false, "error": e, "playlists": []})),
     }
 }
 
-async fn api_apple_now_playing() -> Json<Value> {
+async fn api_source_b_now_playing() -> Json<Value> {
     let script = r#"tell application "System Events" to set m to (name of processes) contains "Music"
 if m then
   tell application "Music"
@@ -1383,36 +1383,36 @@ end if"#;
 async fn api_settings_get(State(st): State<AppState>) -> Json<Value> {
     let s = st.settings.lock().unwrap().clone();
     Json(json!({
-        "spotify_format": s.spotify_format,
-        "apple_format": s.apple_format,
+        "source_a_format": s.source_a_format,
+        "source_b_format": s.source_b_format,
         "out_dir": s.out_dir,
         "effective_out": st.out_dir().display().to_string(),
-        "apple_lossless": s.apple_lossless,
-        "keep_original_apple": s.keep_original_apple,
+        "source_b_lossless": s.source_b_lossless,
+        "keep_original_source_b": s.keep_original_source_b,
     }))
 }
 
 #[derive(Deserialize)]
 struct SettingsPatch {
     #[serde(default)]
-    spotify_format: Option<String>,
+    source_a_format: Option<String>,
     #[serde(default)]
-    apple_format: Option<String>,
+    source_b_format: Option<String>,
     #[serde(default)]
     out_dir: Option<String>,
     #[serde(default)]
-    apple_lossless: Option<bool>,
+    source_b_lossless: Option<bool>,
     #[serde(default)]
-    keep_original_apple: Option<bool>,
+    keep_original_source_b: Option<bool>,
 }
 
 async fn api_settings_set(State(st): State<AppState>, Json(p): Json<SettingsPatch>) -> Json<Value> {
     let mut s = st.settings.lock().unwrap().clone();
-    if let Some(v) = p.spotify_format { s.spotify_format = v; }
-    if let Some(v) = p.apple_format { s.apple_format = v; }
+    if let Some(v) = p.source_a_format { s.source_a_format = v; }
+    if let Some(v) = p.source_b_format { s.source_b_format = v; }
     if let Some(v) = p.out_dir { s.out_dir = v; }
-    if let Some(v) = p.apple_lossless { s.apple_lossless = v; }
-    if let Some(v) = p.keep_original_apple { s.keep_original_apple = v; }
+    if let Some(v) = p.source_b_lossless { s.source_b_lossless = v; }
+    if let Some(v) = p.keep_original_source_b { s.keep_original_source_b = v; }
     let s = s.sanitize();
     if !s.out_dir.is_empty() {
         let dir = s.out_path(&st.out);
@@ -1423,15 +1423,15 @@ async fn api_settings_set(State(st): State<AppState>, Json(p): Json<SettingsPatc
     s.save();
     *st.settings.lock().unwrap() = s.clone();
     // Mirror retained-source option to the IPC worker.
-    let _ = st.apple.send("config", json!({"keep_original": s.keep_original_apple})).await;
+    let _ = st.source_b.send("config", json!({"keep_original": s.keep_original_source_b})).await;
     Json(json!({
         "ok": true,
-        "spotify_format": s.spotify_format,
-        "apple_format": s.apple_format,
+        "source_a_format": s.source_a_format,
+        "source_b_format": s.source_b_format,
         "out_dir": s.out_dir,
         "effective_out": st.out_dir().display().to_string(),
-        "apple_lossless": s.apple_lossless,
-        "keep_original_apple": s.keep_original_apple,
+        "source_b_lossless": s.source_b_lossless,
+        "keep_original_source_b": s.keep_original_source_b,
     }))
 }
 
@@ -1530,7 +1530,7 @@ async fn check_for_update(state: &AppState, max_age: u64) {
     }
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let out = tokio::process::Command::new("/usr/bin/curl")
-        .args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: spotisnatch", &url])
+        .args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: bpm", &url])
         .output()
         .await;
     // Start from the cached record so a failed request does not clear it.
@@ -1604,7 +1604,7 @@ async fn api_update_apply(State(st): State<AppState>) -> Json<Value> {
     let script = installer_url();
     // Spawn the installer detached; it replaces the binary and restarts the service.
     let cmd = format!(
-        "rm -f /tmp/spotisnatch-update.exit; (curl -fsSL '{script}' | zsh -s v{ver}) >/tmp/spotisnatch-update.log 2>&1; echo $? > /tmp/spotisnatch-update.exit",
+        "rm -f /tmp/bpm-update.exit; (curl -fsSL '{script}' | zsh -s v{ver}) >/tmp/bpm-update.log 2>&1; echo $? > /tmp/bpm-update.exit",
         script = script,
         ver = u.latest
     );
@@ -1629,13 +1629,13 @@ async fn api_update_apply(State(st): State<AppState>) -> Json<Value> {
 
 /// Tail of the last self-update log and its exit code.
 async fn api_update_log() -> Json<Value> {
-    let log = tokio::fs::read_to_string("/tmp/spotisnatch-update.log").await.unwrap_or_default();
+    let log = tokio::fs::read_to_string("/tmp/bpm-update.log").await.unwrap_or_default();
     let tail: String = {
         let t = log.trim();
         let lines: Vec<&str> = t.lines().collect();
         lines[lines.len().saturating_sub(6)..].join("\n")
     };
-    let exit = tokio::fs::read_to_string("/tmp/spotisnatch-update.exit")
+    let exit = tokio::fs::read_to_string("/tmp/bpm-update.exit")
         .await
         .ok()
         .and_then(|t| t.trim().parse::<i32>().ok());
@@ -1665,16 +1665,16 @@ fn build_router(state: AppState) -> Router {
         .route("/api/update/check", post(api_update_check))
         .route("/api/update/apply", post(api_update_apply))
         .route("/api/update/log", get(api_update_log))
-        .route("/api/apple/status", get(api_apple_status))
-        .route("/api/apple/setup", post(api_apple_setup))
-        .route("/api/apple/login/start", post(api_apple_login_start))
-        .route("/api/apple/login/cred", post(api_apple_login_cred))
-        .route("/api/apple/login/2fa", post(api_apple_login_2fa))
-        .route("/api/apple/logout", post(api_apple_logout))
-        .route("/api/apple/search", get(api_apple_search))
-        .route("/api/apple/preview", get(api_apple_preview))
-        .route("/api/apple/library", get(api_apple_library))
-        .route("/api/apple/nowplaying", get(api_apple_now_playing))
+        .route("/api/source-b/status", get(api_source_b_status))
+        .route("/api/source-b/setup", post(api_source_b_setup))
+        .route("/api/source-b/login/start", post(api_source_b_login_start))
+        .route("/api/source-b/login/cred", post(api_source_b_login_cred))
+        .route("/api/source-b/login/2fa", post(api_source_b_login_2fa))
+        .route("/api/source-b/logout", post(api_source_b_logout))
+        .route("/api/source-b/search", get(api_source_b_search))
+        .route("/api/source-b/preview", get(api_source_b_preview))
+        .route("/api/source-b/library", get(api_source_b_library))
+        .route("/api/source-b/nowplaying", get(api_source_b_now_playing))
         .layer(axum::middleware::from_fn(guard))
         .with_state(state)
 }
@@ -1683,7 +1683,7 @@ fn build_router(state: AppState) -> Router {
 
 #[tokio::main]
 async fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,spotisnatch=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,bpm=info"))
         .init();
     let cli = Cli::parse();
     let out = out_dir(&cli.out);
@@ -1696,7 +1696,7 @@ async fn main() {
             return;
         }
         Cmd::Version => {
-            println!("spotisnatch {APP_VERSION}");
+            println!("bpm {APP_VERSION}");
             return;
         }
         Cmd::Login => {
@@ -1766,7 +1766,7 @@ async fn main() {
             // URL-scheme invocation: forward to a running instance, else spawn one.
             let port = cli.port;
             let base = format!("http://127.0.0.1:{port}");
-            let link = url.strip_prefix("spotisnatch://").unwrap_or(&url).to_string();
+            let link = url.strip_prefix("bpm://").unwrap_or(&url).to_string();
             let fmt = cli.format.clone();
             let client = post_download(&base, &link, &fmt).await;
             if client.is_err() {
@@ -1784,19 +1784,19 @@ async fn main() {
                         return;
                     }
                 }
-                eprintln!("Could not reach spotisnatch app on port {port}");
+                eprintln!("Could not reach the bpm app on port {port}");
             }
             return;
         }
-        Cmd::SetupApple => {
+        Cmd::SetupSource => {
             let cfg = config_dir();
             let _ = std::fs::create_dir_all(&cfg);
-            let script = cfg.join(apple::BRIDGE_SCRIPT);
-            let _ = std::fs::write(&script, AM_BRIDGE_SRC);
-            let apple = Arc::new(apple::Apple::new(cfg, script));
+            let script = cfg.join(source_b::BRIDGE_SCRIPT);
+            let _ = std::fs::write(&script, WORKER_SRC);
+            let source_b = Arc::new(source_b::SourceB::new(cfg, script));
             println!("Installing auxiliary Python runtime…");
-            match apple.setup_blocking().await {
-                Ok(()) => println!("✓ Python runtime installed in {}", apple.venv_dir().display()),
+            match source_b.setup_blocking().await {
+                Ok(()) => println!("✓ Python runtime installed in {}", source_b.venv_dir().display()),
                 Err(e) => {
                     eprintln!("✗ {e}");
                     std::process::exit(1);
@@ -1837,7 +1837,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
     // Reload any persisted rate-gate state before serving requests.
     engine::init_rate_state_from_disk();
     let (tx, rx) = mpsc::unbounded_channel();
-    let (apple_tx, apple_rx) = mpsc::unbounded_channel();
+    let (source_b_tx, source_b_rx) = mpsc::unbounded_channel();
     let session = Arc::new(tokio::sync::OnceCell::new());
 
     // Session bootstrap after startup:
@@ -1881,11 +1881,11 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
     // Source B: materialise the IPC worker script and initialise the Python runtime.
     let cfg = config_dir();
     let _ = std::fs::create_dir_all(&cfg);
-    let bridge_script = cfg.join(apple::BRIDGE_SCRIPT);
+    let bridge_script = cfg.join(source_b::BRIDGE_SCRIPT);
     // Rewrite the worker script from the embedded copy on every start.
-    let _ = std::fs::write(&bridge_script, AM_BRIDGE_SRC);
-    let apple = Arc::new(apple::Apple::new(cfg, bridge_script));
-    apple.start_setup();
+    let _ = std::fs::write(&bridge_script, WORKER_SRC);
+    let source_b = Arc::new(source_b::SourceB::new(cfg, bridge_script));
+    source_b.start_setup();
 
     let state = AppState {
         session,
@@ -1893,20 +1893,20 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         out: out.clone(),
         settings: Arc::new(Mutex::new(Settings::load())),
         tx,
-        apple_tx,
+        source_b_tx,
         login_state,
-        apple: apple.clone(),
-        apple_login: Arc::new(Mutex::new(None)),
+        source_b: source_b.clone(),
+        source_b_login: Arc::new(Mutex::new(None)),
         update: Arc::new(Mutex::new(UpdateInfo::default())),
     };
-    spawn_apple_event_pump(state.clone());
+    spawn_source_b_event_pump(state.clone());
     // Push persisted source B options to the worker at startup.
     {
         let st_cfg = state.clone();
         tokio::spawn(async move {
-            let keep = st_cfg.settings.lock().unwrap().keep_original_apple;
-            if st_cfg.apple.python().exists() {
-                let _ = st_cfg.apple.send("config", json!({"keep_original": keep})).await;
+            let keep = st_cfg.settings.lock().unwrap().keep_original_source_b;
+            if st_cfg.source_b.python().exists() {
+                let _ = st_cfg.source_b.send("config", json!({"keep_original": keep})).await;
             }
         });
     }
@@ -1923,7 +1923,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         });
     }
     tokio::spawn(worker(state.clone(), rx));
-    tokio::spawn(apple_worker(state.clone(), apple_rx));
+    tokio::spawn(source_b_worker(state.clone(), source_b_rx));
 
     let effective_out = state.out_dir();
     let app = build_router(state);
@@ -1936,7 +1936,7 @@ async fn run_server(port: u16, out: PathBuf, no_open: bool) {
         }
     };
     let url = format!("http://127.0.0.1:{port}/");
-    println!("spotisnatch — open {url}");
+    println!("bpm — open {url}");
     println!("saving to {}", effective_out.display());
     if !no_open {
         let _ = std::process::Command::new("open").arg(&url).spawn();

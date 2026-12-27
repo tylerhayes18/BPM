@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Installer post-install hook (root). $2 is the app destination directory.
-app="$2/SpotiSnatch.app"
+app="$2/BPM.app"
 who=$(stat -f %Su /dev/console)
 [[ -z "$who" || "$who" == root ]] && exit 0
 # Open it as the person at the screen, never as root.

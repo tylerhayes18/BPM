@@ -1,21 +1,21 @@
 #!/bin/zsh
-# One-shot installer for SpotiSnatch on Apple Silicon / Intel Macs.
+# One-shot installer for BPM on Apple Silicon / Intel Macs.
 # Downloads the latest prebuilt build from GitHub and installs the app.
 # No Rust or Xcode required.
 #
-#   curl -fsSL https://raw.githubusercontent.com/tylerhayes18/SpotiSnatch/main/scripts/install-mac.sh | zsh
+#   curl -fsSL https://raw.githubusercontent.com/tylerhayes18/BPM/main/scripts/install-mac.sh | zsh
 #
 # Or pass a release tag:  ... | zsh -s v1.0.0
 set -euo pipefail
 
-REPO="tylerhayes18/SpotiSnatch"
+REPO="tylerhayes18/BPM"
 TAG="${1:-latest}"
-BIN="$HOME/.local/bin/spotisnatch"
-APP="$HOME/Desktop/SpotiSnatch.app"
+BIN="$HOME/.local/bin/bpm"
+APP="$HOME/Desktop/BPM.app"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "→ Finding the latest SpotiSnatch build…"
+echo "→ Finding the latest BPM build…"
 if [[ "$TAG" == "latest" ]]; then
   REL_URL="https://api.github.com/repos/$REPO/releases/latest"
 else
@@ -27,10 +27,10 @@ d=json.load(sys.stdin)
 for a in d.get("assets",[]):
     print(a["name"], a["browser_download_url"])
 ')
-MAC_BIN=$(printf '%s\n' "$ASSETS" | awk '$1=="spotisnatch-macos-universal"{print $2}' | head -1)
-MAC_BIN_X86=$(printf '%s\n' "$ASSETS" | awk '$1=="spotisnatch-macos-x86_64"{print $2}' | head -1)
-MAC_BIN_ARM=$(printf '%s\n' "$ASSETS" | awk '$1=="spotisnatch-macos-aarch64"{print $2}' | head -1)
-APP_TAR=$(printf '%s\n' "$ASSETS" | awk '$1=="SpotiSnatch.app.tar.gz"{print $2}' | head -1)
+MAC_BIN=$(printf '%s\n' "$ASSETS" | awk '$1=="bpm-macos-universal"{print $2}' | head -1)
+MAC_BIN_X86=$(printf '%s\n' "$ASSETS" | awk '$1=="bpm-macos-x86_64"{print $2}' | head -1)
+MAC_BIN_ARM=$(printf '%s\n' "$ASSETS" | awk '$1=="bpm-macos-aarch64"{print $2}' | head -1)
+APP_TAR=$(printf '%s\n' "$ASSETS" | awk '$1=="BPM.app.tar.gz"{print $2}' | head -1)
 
 ARCH="$(uname -m)"
 URL="$MAC_BIN"
@@ -42,24 +42,24 @@ if [[ -z "$URL" ]]; then
   exit 1
 fi
 
-echo "→ Downloading spotisnatch for $ARCH…"
-curl -fsSL "$URL" -o "$TMP/spotisnatch"
+echo "→ Downloading bpm for $ARCH…"
+curl -fsSL "$URL" -o "$TMP/bpm"
 mkdir -p "$HOME/.local/bin"
 # -a: include our own ancestors — when the app updates itself this script runs
 # under the server it is replacing, and macOS pkill otherwise skips ancestors.
-pkill -a -f "spotisnatch serve" 2>/dev/null || true
-mv -f "$TMP/spotisnatch" "$BIN"
+pkill -a -f "bpm serve" 2>/dev/null || true
+mv -f "$TMP/bpm" "$BIN"
 chmod +x "$BIN"
 # Gatekeeper: a downloaded, unsigned binary is quarantined; clear it so it runs.
 xattr -dr com.apple.quarantine "$BIN" 2>/dev/null || true
 echo "✓ binary -> $BIN"
 
-if [[ -d /Applications/SpotiSnatch.app ]]; then
+if [[ -d /Applications/BPM.app ]]; then
   # Came from the Mac installer. That launcher runs whatever server is in
   # ~/.local/bin, so it is already up to date; don't add a second copy.
-  APP=/Applications/SpotiSnatch.app
+  APP=/Applications/BPM.app
 elif [[ -n "$APP_TAR" ]]; then
-  echo "→ Installing SpotiSnatch.app…"
+  echo "→ Installing BPM.app…"
   curl -fsSL "$APP_TAR" -o "$TMP/app.tar.gz"
   mkdir -p "$HOME/Desktop"
   rm -rf "$APP"
@@ -74,7 +74,7 @@ else
 import AppKit
 import Foundation
 let home = FileManager.default.homeDirectoryForCurrentUser.path
-let bin = "\(home)/.local/bin/spotisnatch"
+let bin = "\(home)/.local/bin/bpm"
 let port = 7891
 let base = URL(string: "http://127.0.0.1:\(port)")!
 func up() -> Bool { let sem = DispatchSemaphore(value: 0); var ok=false
@@ -91,7 +91,7 @@ class D: NSObject, NSApplicationDelegate {
   }
   func application(_ a: NSApplication, open urls: [URL]) {
     ensure(); for u in urls {
-      let link = u.absoluteString.replacingOccurrences(of: "spotisnatch://", with: "")
+      let link = u.absoluteString.replacingOccurrences(of: "bpm://", with: "")
       var r = URLRequest(url: base.appendingPathComponent("api/download")); r.httpMethod="POST"
       r.setValue("application/json", forHTTPHeaderField:"Content-Type")
       r.httpBody = try? JSONSerialization.data(withJSONObject:["url":link])
@@ -102,25 +102,25 @@ class D: NSObject, NSApplicationDelegate {
 }
 let app = NSApplication.shared; app.setActivationPolicy(.prohibited); let d = D(); app.delegate = d; app.run()
 SWIFT
-    swiftc -O -o "$TMP/SpotiSnatchApp" "$TMP/launcher.swift" 2>/dev/null || true
-    if [[ -x "$TMP/SpotiSnatchApp" ]]; then
+    swiftc -O -o "$TMP/BPMApp" "$TMP/launcher.swift" 2>/dev/null || true
+    if [[ -x "$TMP/BPMApp" ]]; then
       rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-      cp "$TMP/SpotiSnatchApp" "$APP/Contents/MacOS/SpotiSnatchApp"
+      cp "$TMP/BPMApp" "$APP/Contents/MacOS/BPMApp"
       cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>SpotiSnatch</string>
-<key>CFBundleDisplayName</key><string>SpotiSnatch</string>
-<key>CFBundleIdentifier</key><string>com.spotisnatch.app</string>
+<key>CFBundleName</key><string>BPM</string>
+<key>CFBundleDisplayName</key><string>BPM</string>
+<key>CFBundleIdentifier</key><string>com.bpm.app</string>
 <key>CFBundleVersion</key><string>1.1.3</string>
 <key>CFBundleShortVersionString</key><string>1.1.3</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleExecutable</key><string>SpotiSnatchApp</string>
+<key>CFBundleExecutable</key><string>BPMApp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLSchemes</key><array><string>spotisnatch</string></array>
+<key>CFBundleURLSchemes</key><array><string>bpm</string></array>
 </dict></array>
 </dict></plist>
 PLIST
@@ -134,9 +134,9 @@ fi
 # available. Otherwise the app provisions it on first use.
 if command -v uv >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
   echo "→ Preparing the auxiliary Python runtime (one-time, about 70 MB)…"
-  "$BIN" setup-apple 2>&1 | tail -1 || true
+  "$BIN" setup-source 2>&1 | tail -1 || true
 fi
 
 echo
-echo "Done. Opening SpotiSnatch."
+echo "Done. Opening BPM."
 open "$APP" 2>/dev/null || open "http://127.0.0.1:7891/" 2>/dev/null || true

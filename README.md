@@ -1,9 +1,9 @@
-# SpotiSnatch
+# BPM
 
 A local catalog sync daemon for macOS. It exposes a loopback control plane,
-resolves catalog references for the signed-in account, and writes the
-corresponding media objects to `~/Music/SpotiSnatch` with container metadata
-and artwork.
+resolves catalog references for a signed-in account, and writes the
+corresponding media objects to `~/Music/BPM` with container metadata and
+artwork.
 
 Authentication uses the account's own credentials and is stored only on this
 Mac.
@@ -12,74 +12,74 @@ Mac.
 
 ## Install
 
-**Download page:** https://tylerhayes18.github.io/SpotiSnatch/ (a Mac installer
-for the newest version)
+**Download page:** https://tylerhayes18.github.io/BPM/ (a Mac installer for the
+newest version)
 
 **Mac, one line:** paste this in Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tylerhayes18/SpotiSnatch/main/scripts/install-mac.sh | zsh
+curl -fsSL https://raw.githubusercontent.com/tylerhayes18/BPM/main/scripts/install-mac.sh | zsh
 ```
 
-The script downloads the latest release build, installs **SpotiSnatch.app**
+The script downloads the latest release build, installs **BPM.app**
 (Applications when present, otherwise the Desktop), and opens it. The first
 launch starts a loopback session; approve the request in the browser once.
 
 Prefer to install by hand? Download the latest release from
-[github.com/tylerhayes18/SpotiSnatch/releases](https://github.com/tylerhayes18/SpotiSnatch/releases/latest),
-place `spotisnatch` in `~/.local/bin`, and run it.
+[github.com/tylerhayes18/BPM/releases](https://github.com/tylerhayes18/BPM/releases/latest),
+place `bpm` in `~/.local/bin`, and run it.
 
 No credentials are shipped with the app. Session data lives in
-`~/.config/spotisnatch/credentials.json` on the local machine.
+`~/.config/bpm/credentials.json` on the local machine.
 
 ---
 
 ## Usage
 
-Open **SpotiSnatch.app**. It starts the local server and opens the interface
-at `http://127.0.0.1:7891` in the browser.
+Open **BPM.app**. It starts the local server and opens the interface at
+`http://127.0.0.1:7891` in the browser.
 
-A **Spotify / Apple Music** toggle in the header selects the active source.
+A **Source A / Source B** toggle in the header selects the active source.
 Each source has its own session state, lookup index, and visual theme.
 
-### Source B (Apple Music)
+### Source B
 
 - **Sign in** with the account email and password in the card on the acquire
   screen. A six-digit verification code may be requested; enter it in the same
-  card. The session is stored in `~/.config/spotisnatch/apple-auth.json`.
-- **Acquire** by pasting a `music.apple.com` resource URL. A metadata view is
-  shown first. The source codec is ALAC (or a higher-resolution ALAC profile
-  when offered), with AAC 256k as fallback. The default output container is
+  card. The session is stored in `~/.config/bpm/session-b.json`.
+- **Acquire** by pasting a catalog resource URL. A metadata view is shown
+  first. The source codec is ALAC (or a higher-resolution ALAC profile when
+  offered), with AAC 256k as fallback. The default output container is
   **WAV** — the same PCM samples with metadata and artwork carried across.
   **FLAC** and **AIFF** are also available; all three are bit-identical to the
   decoded ALAC stream. Defaults are chosen in Config.
-- **Your Apple Music** lists collections and saved items from the signed-in
+- **Your library** lists collections and saved items from the signed-in
   account; selecting one opens its metadata view.
 - **Search** queries the remote catalog from the same search field.
-- **Now playing (Music)** reads the current player state from the Music app.
+- **Now playing** reads the current player state from the desktop client.
 
-Source B runs through a bundled worker (`scripts/am_bridge.py`) over the
-`gamdl` runtime, provisioned once into `~/.config/spotisnatch/am/venv`
-(about 70 MB). It is provisioned automatically on first use, or with
-`spotisnatch setup-apple`. It requires `uv` or `python3`.
+Source B runs through a bundled worker (`scripts/b_worker.py`) over the
+`gamdl` runtime, provisioned once into `~/.config/bpm/b/venv` (about 70 MB).
+It is provisioned automatically on first use, or with
+`bpm setup-source`. It requires `uv` or `python3`.
 
-### Source A (Spotify)
+### Source A
 
-- **Acquire** — paste a `open.spotify.com` reference (track, album, playlist,
-  artist, show, episode). A single reference opens its metadata view first;
-  multiple references are queued directly. **Now playing** reads the current
-  player state from the desktop app. Output containers: **Original** (native
+- **Acquire** — paste a catalog reference (track, album, playlist, artist,
+  show, episode). A single reference opens its metadata view first; multiple
+  references are queued directly. **Now playing** reads the current player
+  state from the desktop client. Output containers: **Original** (native
   `.ogg`/`.flac`), **WAV**, **FLAC**, or **AIFF**. The container selector
   above the Acquire button has a **Default** entry that follows Config, plus
   per-session overrides.
 - **Config** — default container per source, source B codec preference, and
-  output directory. Persisted in `~/.config/spotisnatch/settings.json` and
-  applied to the next job.
+  output directory. Persisted in `~/.config/bpm/settings.json` and applied to
+  the next job.
 - **Library** — local index of output files: artwork, container and bit-depth
   badges, duration, and filters for All / Lossless / lossy. Click a card to
   play it in the built-in transport; right-click to reveal it in the file
   manager.
-- **Your Spotify** — collections from the signed-in account with artwork.
+- **Your library** — collections from the signed-in account with artwork.
   Items already present in the local index are marked; items can be enqueued
   individually or as the missing subset.
 - **Queue** — job states, progress, cancel and resume.
@@ -97,14 +97,14 @@ countdown and queued transfers resume automatically.
 ### Terminal
 
 ```sh
-spotisnatch get 'https://open.spotify.com/track/...'   # sync a reference
-spotisnatch login        # authenticate only
-spotisnatch status       # session state, output path, cooldown
-spotisnatch --format wav get <reference>
+bpm get '<catalog-reference>'   # sync a reference
+bpm login        # authenticate only
+bpm status       # session state, output path, cooldown
+bpm --format wav get <reference>
+bpm setup-source # provision the Source B runtime
 ```
 
-`spotisnatch://track/ID` URLs handed to the app are queued into a running
-instance.
+`bpm://track/ID` URLs handed to the app are queued into a running instance.
 
 ---
 
@@ -147,8 +147,8 @@ may be 403 (transient) or 429 (quota) for an interval that scales with
 repeated requests. A process-wide gate serializes requests, caches accepted
 key responses for the session, pauses on 429 (60s, exponential to 15 min) and
 on 403 (15s, exponential to 2 min), persists cooldown state to
-`~/.config/spotisnatch/rate.json`, and resumes queued jobs automatically.
-Jobs persist to `~/.config/spotisnatch/jobs.json`.
+`~/.config/bpm/rate.json`, and resumes queued jobs automatically.
+Jobs persist to `~/.config/bpm/jobs.json`.
 
 The key-schedule runtime (`src/playplay5/`, `data/*.bin.gz`) is a P-code
 interpreter over vendored semantic resources (see
@@ -161,9 +161,9 @@ interpreter over vendored semantic resources (see
 Requires Rust (`rustup`) and, for the desktop launcher, Xcode's `swiftc`.
 
 ```sh
-git clone https://github.com/tylerhayes18/SpotiSnatch.git
-cd SpotiSnatch
-./install.sh          # builds, installs the binary + SpotiSnatch.app
+git clone https://github.com/tylerhayes18/BPM.git
+cd BPM
+./install.sh          # builds, installs the binary + BPM.app
 ```
 
 `./install.sh --agent` also installs an optional LaunchAgent that keeps the
@@ -182,11 +182,13 @@ artifacts used by the download page, the installer, and self-update.
 - `src/main.rs` — CLI, loopback HTTP server, job queue, OAuth, playback state
 - `src/engine.rs` — reference parsing, metadata, format selection,
   transfer/transform/tag, rate gate, local index, search
+- `src/source_b.rs` — Source B worker supervisor
 - `src/playplay5/` — v5 key-schedule and stream-cipher runtime (vendored)
 - `src/ui.html` — the web interface
-- `app/SpotiSnatchApp.swift` — native launcher / URL handler
+- `app/BPMApp.swift` — native launcher / URL handler
 - `installer/` — macOS package metadata
 - `icon/` — app icon source and `.icns`
 - `scripts/install-mac.sh` — the one-line installer
+- `scripts/b_worker.py` — Source B runtime worker
 - `install.sh` — build + install from source (`--agent` adds the LaunchAgent)
-- `~/Music/SpotiSnatch` — output directory
+- `~/Music/BPM` — output directory
