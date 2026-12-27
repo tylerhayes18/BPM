@@ -45,7 +45,9 @@ fi
 echo "→ Downloading spotisnatch for $ARCH…"
 curl -fsSL "$URL" -o "$TMP/spotisnatch"
 mkdir -p "$HOME/.local/bin"
-pkill -f "spotisnatch serve" 2>/dev/null || true
+# -a: include our own ancestors — when the app updates itself this script runs
+# under the server it is replacing, and macOS pkill otherwise skips ancestors.
+pkill -a -f "spotisnatch serve" 2>/dev/null || true
 mv -f "$TMP/spotisnatch" "$BIN"
 chmod +x "$BIN"
 # Gatekeeper: a downloaded, unsigned binary is quarantined; clear it so it runs.

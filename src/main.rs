@@ -1626,7 +1626,15 @@ async fn api_update_apply(State(st): State<AppState>) -> Json<Value> {
         .stderr(std::process::Stdio::null())
         .spawn()
     {
-        Ok(_) => Json(json!({"ok": true, "version": u.latest, "message": format!("Updating to v{}… the app will reopen.", u.latest)})),
+        Ok(_) => {
+            // Let the response reach the browser, then exit so the installer
+            // can replace the binary and the relaunched app takes the port.
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                std::process::exit(0);
+            });
+            Json(json!({"ok": true, "version": u.latest, "message": format!("Updating to v{}… the app will reopen.", u.latest)}))
+        }
         Err(e) => Json(json!({"ok": false, "error": format!("couldn't start the updater: {e}")})),
     }
 }

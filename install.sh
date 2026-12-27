@@ -13,7 +13,8 @@ echo "Building release binary…"
 (cd "$SRC_DIR" && PATH="$HOME/.cargo/bin:$PATH" cargo build --release)
 
 mkdir -p "$HOME/.local/bin"
-pkill -f "spotisnatch serve" 2>/dev/null || true
+# -a: include our own ancestors (macOS pkill otherwise skips them).
+pkill -a -f "spotisnatch serve" 2>/dev/null || true
 cp -f "$SRC_DIR/target/release/spotisnatch" "$BIN"
 chmod +x "$BIN"
 echo "✓ binary -> $BIN"
