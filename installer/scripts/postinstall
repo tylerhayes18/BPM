@@ -1,0 +1,13 @@
+#!/bin/zsh
+# Runs at the end of the installer (as root). $2 is the folder the app went to.
+app="$2/SpotiSnatch.app"
+who=$(stat -f %Su /dev/console)
+[[ -z "$who" || "$who" == root ]] && exit 0
+# Open it as the person at the screen, never as root.
+if [[ $EUID -eq 0 ]]; then
+  chown -R "$who" "$app"
+  launchctl asuser "$(id -u "$who")" sudo -u "$who" open "$app" || true
+else
+  open "$app" || true
+fi
+exit 0

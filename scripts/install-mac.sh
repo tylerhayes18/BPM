@@ -54,7 +54,11 @@ chmod +x "$BIN"
 xattr -dr com.apple.quarantine "$BIN" 2>/dev/null || true
 echo "✓ binary -> $BIN"
 
-if [[ -n "$APP_TAR" ]]; then
+if [[ -d /Applications/SpotiSnatch.app ]]; then
+  # Came from the Mac installer. That launcher runs whatever server is in
+  # ~/.local/bin, so it is already up to date; don't add a second copy.
+  APP=/Applications/SpotiSnatch.app
+elif [[ -n "$APP_TAR" ]]; then
   echo "→ Installing SpotiSnatch.app on your Desktop…"
   curl -fsSL "$APP_TAR" -o "$TMP/app.tar.gz"
   mkdir -p "$HOME/Desktop"

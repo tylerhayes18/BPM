@@ -48,17 +48,18 @@ footer a{color:var(--text)}
 <main class="wrap">
   <h1>SpotiSnatch</h1>
   <div class="row">
-    <a class="get" id="get" href="https://github.com/tylerhayes18/SpotiSnatch/releases/latest/download/SpotiSnatch.zip">Download for Mac</a>
+    <a class="get" id="get" href="https://github.com/tylerhayes18/SpotiSnatch/releases/latest/download/SpotiSnatch.pkg">Download for Mac</a>
     <div class="meta"><b id="ver">Latest version</b><span id="info">macOS 13 or later</span></div>
   </div>
   <section class="first">
-    <h2>The first time you open it</h2>
-    <p>Your Mac will block it, because the app isn't registered with Apple. You only do this once.</p>
+    <h2>Installing it</h2>
+    <p>Your Mac will block the installer the first time, because it isn't registered with Apple. Steps 2 and 3 get past that.</p>
     <ol>
-      <li>Unzip the download and drag SpotiSnatch to Applications.</li>
-      <li>Open it. When your Mac blocks it, click Done.</li>
+      <li>Open the download, SpotiSnatch.pkg.</li>
+      <li>When your Mac blocks it, click Done.</li>
       <li>Open System Settings, then Privacy &amp; Security. Scroll down and click Open Anyway.</li>
-      <li>SpotiSnatch opens in your browser. Sign in with your Spotify Premium account.</li>
+      <li>Click through the installer. SpotiSnatch goes in Applications and opens for you.</li>
+      <li>Sign in with your Spotify Premium account.</li>
     </ol>
   </section>
 </main>
@@ -69,10 +70,10 @@ fetch("https://api.github.com/repos/tylerhayes18/SpotiSnatch/releases/latest")
   .then(r => r.ok ? r.json() : Promise.reject())
   .then(d => {
     document.getElementById("ver").textContent = "Version " + d.tag_name.replace(/^v/, "");
-    const zip = d.assets.find(a => a.name === "SpotiSnatch.zip");
+    const pkg = d.assets.find(a => a.name === "SpotiSnatch.pkg");
     const day = new Date(d.published_at).toLocaleDateString(undefined, {month: "long", day: "numeric", year: "numeric"});
     document.getElementById("info").textContent =
-      day + (zip ? " · " + Math.round(zip.size / 1e6) + " MB" : "") + " · macOS 13 or later";
+      day + (pkg ? " · " + Math.round(pkg.size / 1e6) + " MB" : "") + " · macOS 13 or later";
   })
   .catch(() => {});
 </script>

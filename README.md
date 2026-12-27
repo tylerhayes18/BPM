@@ -11,8 +11,8 @@ Uses your own Spotify Premium account. Not for redistribution.
 
 ## Install (for a friend, or your agent)
 
-**Download page:** https://tylerhayes18.github.io/SpotiSnatch/ (the newest version, with steps for opening
-it the first time)
+**Download page:** https://tylerhayes18.github.io/SpotiSnatch/ (a normal Mac installer for the newest
+version)
 
 **Mac, one line, nothing else to install.** Paste this in Terminal:
 
