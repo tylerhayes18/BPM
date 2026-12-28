@@ -29,6 +29,51 @@ from gamdl.media import MediaResolver, Song
 from gamdl.media.song.enums import SongCodec
 from gamdl.media.url import AppleMusicUrlInfo as CatalogUrlInfo
 
+# Browser-like identity for API and media requests (default httpx UA stands out).
+BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+)
+
+
+def _install_default_ua() -> None:
+    """Make httpx clients created inside gamdl carry the browser UA too."""
+    import httpx
+
+    if getattr(httpx.AsyncClient, "_bpm_ua", False):
+        return
+    orig_async = httpx.AsyncClient.__init__
+
+    def patched_async(self, *args, **kwargs):
+        headers = dict(kwargs.get("headers") or {})
+        if not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = BROWSER_UA
+        kwargs["headers"] = headers
+        orig_async(self, *args, **kwargs)
+
+    httpx.AsyncClient.__init__ = patched_async
+    httpx.AsyncClient._bpm_ua = True
+
+
+def http_client(timeout: float = 30.0):
+    """httpx client carrying a normal browser User-Agent."""
+    import httpx
+
+    return httpx.AsyncClient(
+        timeout=timeout,
+        headers={
+            "User-Agent": BROWSER_UA,
+            "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "origin": "https://music.apple.com",
+            "referer": "https://music.apple.com/",
+        },
+        http2=False,
+        follow_redirects=True,
+    )
+
+_install_default_ua()
+
 OUT = sys.stdout
 
 
@@ -118,7 +163,8 @@ class Bridge:
 
     async def _do_silent_connect(self) -> bool:
         try:
-            api = await CatalogApi.from_apple_auth(self.state_path)
+            # Injected client stays caller-owned; the API reuses it for later calls.
+            api = await CatalogApi.from_apple_auth(self.state_path, client=http_client())
         except Exception as e:  # noqa: BLE001
             msg = explain_store_401(e)
             self.last_error = msg
@@ -171,11 +217,13 @@ class Bridge:
 
             async def run() -> None:
                 try:
+                    client = http_client()
                     api = await CatalogApi.from_apple_auth(
                         self.state_path,
                         get_credentials=self._prompt_credentials,
                         get_2fa_code=self._prompt_2fa,
                         sign_in_again=True,
+                        client=client,
                     )
                     self._adopt(api)
                     self.last_error = None
@@ -426,7 +474,7 @@ class Bridge:
             api = await self._needs_account()
             drm = Drm.from_account(api, drm_fallback="auto", disable_kotone=False)
             formatter = PathFormatter(Path(out_dir))
-            downloader = Downloader(drm=drm, path_formatter=formatter, concurrency=6)
+            downloader = Downloader(drm=drm, path_formatter=formatter, concurrency=6, client=http_client())
             codes = [SongCodec(c) for c in codec_priority]
 
             def on_event(ev) -> None:
@@ -763,7 +811,9 @@ class Bridge:
         if self.api is not None:
             return self.api
         if self._public_api is None:
-            self._public_api = await CatalogApi._from_tokens(storefront=self.storefront or "us", language="en-US")
+            self._public_api = await CatalogApi._from_tokens(
+                storefront=self.storefront or "us", language="en-US", client=http_client()
+            )
         return self._public_api
 
     async def _needs_account(self) -> CatalogApi:

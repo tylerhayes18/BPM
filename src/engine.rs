@@ -64,6 +64,19 @@ fn wall_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Local IANA timezone name, e.g. America/New_York (desktop clients send it).
+pub fn local_timezone() -> Option<String> {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim_start_matches(':');
+        if !tz.is_empty() {
+            return Some(tz.to_string());
+        }
+    }
+    let link = std::fs::read_link("/etc/localtime").ok()?;
+    let s = link.to_string_lossy();
+    s.split("zoneinfo/").nth(1).map(|x| x.to_string())
+}
+
 /// Seconds until the rate gate permits the next request.
 pub fn license_cooldown_secs() -> u64 {
     let until = LICENSE_UNTIL_MS.load(Ordering::Relaxed);
@@ -258,6 +271,7 @@ pub async fn playplay_license_wait(
                 }
                 let streak = LICENSE_STREAK.load(Ordering::Relaxed) + 1;
                 LICENSE_STREAK.store(streak, Ordering::Relaxed);
+                log::warn!("key request throttled ({kind_s}): {msg}");
                 let wait = backoff_for(kind_s, streak - 1);
                 RATE_LIMIT_EVENT.store(true, Ordering::Relaxed);
                 pause_license(wait);
@@ -313,11 +327,26 @@ async fn playplay_license_once(
         http::header::CONTENT_TYPE,
         http::HeaderValue::from_static("application/x-www-form-urlencoded"),
     );
-    headers.insert("App-Platform", http::HeaderValue::from_static("Linux"));
+    headers.insert("App-Platform", http::HeaderValue::from_static("OSX_ARM64"));
     headers.insert(
         "Spotify-App-Version",
-        http::HeaderValue::from_static("130800620"),
+        http::HeaderValue::from_static("130601921"),
     );
+    headers.insert("Accept-Language", http::HeaderValue::from_static("en"));
+    if let Some(tz) = local_timezone() {
+        if let Ok(v) = http::HeaderValue::from_str(&tz) {
+            headers.insert("Time-Zone", v);
+        }
+    }
+    if let Ok(base) = session.spclient().base_url().await {
+        let origin = base.trim_end_matches(":443").to_string();
+        if let Ok(v) = http::HeaderValue::from_str(&origin) {
+            headers.insert(http::header::ORIGIN, v);
+            headers.insert("Sec-Fetch-Site", http::HeaderValue::from_static("same-origin"));
+            headers.insert("Sec-Fetch-Mode", http::HeaderValue::from_static("no-cors"));
+            headers.insert("Sec-Fetch-Dest", http::HeaderValue::from_static("empty"));
+        }
+    }
     if let Ok(ct) = session.spclient().client_token().await {
         if let Ok(v) = http::HeaderValue::from_str(&ct) {
             headers.insert("Client-Token", v);
@@ -355,10 +384,16 @@ pub async fn playplay_license(session: &Session, file_id: FileId) -> Result<Vec<
 async fn playplay_fetch(session: &Session, file_id: FileId, format_code: u8, license: &[u8], path: &Path, part: &Path) -> Result<u64, String> {
     let file_hex = file_id.to_base16().map_err(|e| e.to_string())?;
     // storage-resolve endpoint; format code: 22 FLAC 24-bit, 16 FLAC, 2 Ogg 320, 1 Ogg 160, 0 Ogg 96.
-    let endpoint = format!("/storage-resolve/v2/files/audio/interactive/{format_code}/{file_hex}?version=10000000&product=9&platform=39&alt=json");
+    let endpoint = format!("/storage-resolve/v2/files/audio/interactive/{format_code}/{file_hex}?product=0");
+    let mut h = http::HeaderMap::new();
+    h.insert(http::header::PRAGMA, http::HeaderValue::from_static("no-cache"));
+    h.insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-cache"));
+    h.insert("App-Platform", http::HeaderValue::from_static("OSX_ARM64"));
+    h.insert("Spotify-App-Version", http::HeaderValue::from_static("130601921"));
+    h.insert("Accept-Language", http::HeaderValue::from_static("en"));
     let js = session
         .spclient()
-        .request(&http::Method::GET, &endpoint, None, None)
+        .request(&http::Method::GET, &endpoint, Some(h), None)
         .await
         .map_err(|e| format!("storage-resolve: {e}"))?;
     let v: serde_json::Value = serde_json::from_slice(&js).map_err(|e| format!("storage-resolve json: {e}"))?;

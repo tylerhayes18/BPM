@@ -31,3 +31,6 @@ opt-level = 2
 codegen-units = 4
 lto = false
 strip = true
+
+[patch.crates-io]
+librespot-core = { path = "vendor/librespot-core" }

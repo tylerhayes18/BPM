@@ -105,8 +105,29 @@ fn cache() -> Cache {
         .expect("create credential cache dir")
 }
 
+/// Stable per-install device id (desktop clients keep one device id, not a
+/// new random UUID on every launch).
+fn device_id() -> String {
+    let path = config_dir().join("device-id");
+    if let Ok(v) = std::fs::read_to_string(&path) {
+        let v = v.trim().to_string();
+        if v.len() == 40 && v.chars().all(|c| c.is_ascii_hexdigit()) {
+            return v;
+        }
+    }
+    let _ = std::fs::create_dir_all(config_dir());
+    // 20 random bytes, hex-encoded: same shape as the desktop device id.
+    let mut raw = [0u8; 20];
+    let _ = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut raw));
+    let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let _ = std::fs::write(&path, &id);
+    id
+}
+
 fn make_session() -> Session {
-    let cfg = SessionConfig::default();
+    let mut cfg = SessionConfig::default();
+    cfg.device_id = device_id();
     Session::new(cfg, Some(cache()))
 }
 
@@ -114,21 +135,53 @@ fn cached_credentials() -> Option<Credentials> {
     cache().credentials()
 }
 
+/// Loopback ports and scopes the desktop client uses for the authorization
+/// code flow. Trying them in the same order keeps the request shape familiar.
+const OAUTH_PORTS: &[u16] = &[
+    4381, 4382, 4383, 4384, 4385, 4386, 4387, 4388, 4389, 4390, 8080, 8081, 8082, 8443,
+];
+const OAUTH_SCOPES: &[&str] = &[
+    "streaming", "user-read-private", "user-read-email", "user-read-currently-playing",
+    "user-read-playback-state", "user-modify-playback-state", "user-read-playback-position",
+    "user-read-recently-played", "user-top-read", "user-follow-read", "user-follow-modify",
+    "user-library-read", "user-library-modify", "playlist-read-private",
+    "playlist-read-collaborative", "playlist-modify-public", "playlist-modify-private",
+    "ugc-image-upload", "app-remote-control",
+];
+
 /// Runs the interactive OAuth flow on a loopback redirect. Call from a blocking thread.
 fn oauth_login_blocking() -> Result<Credentials, String> {
     let cfg = SessionConfig::default();
-    let client = librespot::oauth::OAuthClientBuilder::new(
-        &cfg.client_id,
-        "http://127.0.0.1:8898/login",
-        vec!["streaming"],
-    )
-    .open_in_browser()
-    .build()
-    .map_err(|e| format!("OAuth init failed: {e}"))?;
-    let token = client
-        .get_access_token()
-        .map_err(|e| format!("sign-in failed: {e}"))?;
-    Ok(Credentials::with_access_token(token.access_token))
+    let mut last_err = String::new();
+    for port in OAUTH_PORTS {
+        let redirect = format!("http://127.0.0.1:{port}/login");
+        let client = match librespot::oauth::OAuthClientBuilder::new(
+            &cfg.client_id,
+            &redirect,
+            OAUTH_SCOPES.to_vec(),
+        )
+        .open_in_browser()
+        .build()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = format!("OAuth init failed: {e}");
+                continue;
+            }
+        };
+        match client.get_access_token() {
+            Ok(token) => return Ok(Credentials::with_access_token(token.access_token)),
+            Err(e) => {
+                let msg = format!("{e}");
+                if msg.contains("bind") || msg.to_ascii_lowercase().contains("address") {
+                    last_err = format!("sign-in failed: {msg}");
+                    continue;
+                }
+                return Err(format!("sign-in failed: {msg}"));
+            }
+        }
+    }
+    Err(if last_err.is_empty() { "sign-in failed".to_string() } else { last_err })
 }
 
 /// Returns an authenticated client session, running the auth flow if no cached token exists.
